@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Format check
+        run: npm run format:check
+      - name: Dead code
+        run: npm run deadcode
+      - name: Production build
+        run: npm run build
+      - name: Development build
+        run: npm run build -- --configuration development
+      # The policy is a <meta> tag in src/index.html, so it must be in both bundles.
+      - name: CSP present in builds
+        run: |
+          grep -q "Content-Security-Policy" dist/agent-mission-control/browser/index.html
+          grep -q "default-src 'self'" dist/agent-mission-control/browser/index.html
+
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both legs run: the production build (what users run) and a
+        # development build, which keeps Angular's dev-mode checks. See
+        # e2e/README.md.
+        leg: [prod, dev]
+    env:
+      AMC_E2E_APP: ${{ matrix.leg }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Resolve Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          key: pw-${{ steps.playwright.outputs.version }}-chromium
+          path: ~/.cache/ms-playwright
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      # No retries and no time budget; see the Tests section of the README.
+      - name: E2E (prod leg)
+        if: matrix.leg == 'prod'
+        run: npm run e2e
+      - name: E2E (dev leg)
+        if: matrix.leg == 'dev'
+        run: npm run e2e:dev
+      - name: Upload Playwright traces
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-traces-${{ matrix.leg }}
+          path: |
+            e2e/test-results/
+          if-no-files-found: ignore

@@ -1,0 +1,29 @@
+# rail
+
+The left-hand tree of every connection, its projects and their sessions. It owns no data: the projects and nested subagent children come from `ConnectionRuntime.projects()` (see `core/state/project-index.ts`), and the browse pane in `features/browse` is built from the same index, so the two cannot disagree. `Rail` renders connections; `RailProject` renders one project node.
+
+## Rows
+
+- **Connection**: a leading glyph, name, and the agent's name and version once known. Clicking the row toggles expansion. Expanding is what opens a connection's socket (unless auto-connect already did), so on a connection that isn't connected the same click also connects or retries. A disabled connection still expands, to a row offering Enable; it never opens a socket.
+- **Project**: colour-and-initial icon, label (full path as tooltip), a "+" to start a session, and a menu.
+- **Session**: title and relative time, highlighted when it is the one open in this tab. Subagent children nest under their parent row, indented, marked with a bot glyph and one step quieter. They are never root rows.
+- **More**: pages in older sessions, per connection and per project.
+- The footer links to Connections and Settings.
+
+The connection name and the project label name no session, so they link to the browse pane and never create anything; see `features/browse`. The "+" and "Add project" actions go to `/c/:id/new` (`features/session`) and `features/projects`.
+
+Session rows are real `<a href>` links, so middle-click, ctrl/cmd-click and "open in new tab" work natively. This is how "several sessions at once" is done; the rail adds no handling for it. The row menu's "Open in new tab" opens the row's own link — built through the router, as `routerLink` builds `href`, so the deployment's base path (the Pages build mounts the app under one) is part of the URL — and the session header's menu opens the same URL for the session it heads.
+
+## Status glyph
+
+The glyph at the head of a connection row is also its status and expansion indicator. Shape carries the state and colour only reinforces it, so the rail is readable without colour: a chevron means connected (and shows expansion), a spinner means connecting, a key means authentication is required, and a slashed plug means not connected. An ✕ is never used, because it reads as a close button. Colour adds the flavour: red for failed, amber for authentication, dimmed for disabled. The row's tooltip and accessible label say what the glyph means and what a click does.
+
+## Live indicators
+
+Only the session open in this tab shows a spinner (running) or an amber dot (a permission or elicitation is waiting). ACP cannot ask what a session is doing without opening it, so a session running in another tab shows nothing here.
+
+The exception is a subagent child. Its indicators come from the state its association reports, which is the only way a child's activity is known without opening it.
+
+## Expansion
+
+Expansion flags are persisted per connection and per project, so the tree reopens as it was left. Opening a session, or landing on the browse pane, expands the connection and project on the path to it, once, so the rail shows where you arrived. That reveal pins nothing: collapsing any row afterwards sticks, even the ones that own the open session, until another session is opened or a fresh deep link arrives.

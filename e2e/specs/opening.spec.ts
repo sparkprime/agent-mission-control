@@ -1,0 +1,266 @@
+import { test, expect, settled } from '../fixtures';
+import { seed } from '../support/seed';
+import { Rail } from '../pages/rail';
+import { AddProjectDialog } from '../pages/add-project';
+import { SessionPage, Transcript } from '../pages/session';
+import { openSeededSession } from '../pages/flows';
+import type { Profile } from '../fake-agent/wire';
+
+/**
+ * Opening a session: rail click, deep link, new session in a project,
+ * the expected RPC set, and the failure paths.
+ */
+test.describe('opening a session', () => {
+  test('clicking a rail row replays the session', async ({ page, agent }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    await openSeededSession(page, agent);
+    const session = new SessionPage(page);
+    const transcript = new Transcript(page);
+    await expect(session.crumb('Fix auth bug')).toBeVisible();
+    await expect(
+      transcript.userMessage(
+        'The auth test started failing after the last merge. Can you find the regression and fix it?',
+      ),
+    ).toBeVisible();
+    await expect(transcript.agentMessage(/auth test is fixed/)).toBeVisible();
+    await settled(page, agent);
+  });
+
+  test('the session header uses the listed title when resume omits it', async ({ page, agent }) => {
+    await seed(page, agent);
+    agent.faults.respond('session/resume', {});
+    await page.goto('/');
+    await openSeededSession(page, agent);
+    const session = new SessionPage(page);
+    await expect(session.composer.textarea).toBeEnabled();
+    await settled(page, agent);
+    await expect(session.crumb('Fix auth bug')).toBeVisible();
+  });
+
+  test('a deep link opens the session with exactly the expected RPCs', async ({
+    page,
+    agent,
+    allow,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    // Open the session once through the rail so the rail's expansion state
+    // (connection and project expanded) is persisted: the deep-linked load
+    // then needs no project discovery round trips.
+    await openSeededSession(page, agent);
+    const url = await page.evaluate(() => location.href);
+    // The deep-linked load is a fresh navigation: the app closes the socket
+    // of the page being replaced.
+    allow.socketClose();
+    const mark = agent.log.mark();
+    await page.goto(url);
+    const transcript = new Transcript(page);
+    await expect(
+      transcript.userMessage(
+        'The auth test started failing after the last merge. Can you find the regression and fix it?',
+      ),
+    ).toBeVisible();
+    await settled(page, agent);
+    // The expected RPC set for a deep-linked load: one initialize
+    // (auto-connect), the auto-connect session/list refresh, and the resume
+    // with replay. Nothing else: the rail expansion is persisted and restored,
+    // so the rail's expand-the-path effect fires no extra refresh.
+    expect(agent.log.count('initialize', mark)).toBe(1);
+    expect(agent.log.count('session/list', mark)).toBe(1);
+    expect(agent.log.count('session/resume', mark)).toBe(1);
+    expect(agent.log.count('session/new', mark)).toBe(0);
+    expect(agent.log.count('session/load', mark)).toBe(0);
+    expect(agent.log.count('session/prompt', mark)).toBe(0);
+  });
+
+  test('a deep link into a collapsed rail reveals the session path', async ({
+    page,
+    agent,
+    allow,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    // Learn the session's URL through the rail, then hide the path again:
+    // the deep-linked load below starts with the rail collapsed —
+    // and the collapses must first of all stick.
+    await openSeededSession(page, agent);
+    const url = await page.evaluate(() => location.href);
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    const project = conn.project('agent-mission-control');
+    await project.expandButton.click();
+    await expect(project.sessionRow('Fix auth bug')).toBeHidden();
+    await conn.expandButton.click();
+    await expect(conn.section).toHaveAttribute('aria-expanded', 'false');
+    // A deep link is a fresh navigation: the replaced page's socket closes.
+    allow.socketClose();
+    await page.goto(url);
+    const session = new SessionPage(page);
+    await expect(session.composer.textarea).toBeVisible();
+    // Opening the session expanded the path to it — without the
+    // reveal, the rail would still be collapsed after the reload.
+    await expect(conn.section).toHaveAttribute('aria-expanded', 'true');
+    await expect(conn.project('agent-mission-control').sessionRow('Fix auth bug')).toBeVisible();
+    await settled(page, agent);
+  });
+
+  test('a reload replays the open session again', async ({ page, agent, allow }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    await openSeededSession(page, agent);
+    // A reload closes the app's socket before the new page reconnects.
+    allow.socketClose();
+    await page.reload();
+    const transcript = new Transcript(page);
+    await expect(
+      transcript.userMessage(
+        'The auth test started failing after the last merge. Can you find the regression and fix it?',
+      ),
+    ).toBeVisible();
+    await settled(page, agent);
+    expect(agent.log.count('session/resume')).toBe(2);
+  });
+
+  test('a new session in a project creates exactly one session', async ({ page, agent }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await conn.expand();
+    const project = conn.project('notes');
+    await expect(project.expandButton).toHaveAccessibleName('Expand project');
+    const mark = agent.log.mark();
+    await project.newSessionLink.click();
+    const session = new SessionPage(page);
+    await session.composer.textarea.waitFor({ state: 'visible' });
+    await expect(session.composer.textarea).toBeEnabled();
+    // The new session appears in the rail under its project, as the open
+    // (active) row.
+    await expect(project.sessions.locator('a.session-row.active')).toContainText('Untitled');
+    await settled(page, agent);
+    expect(agent.log.count('session/new', mark)).toBe(1);
+  });
+
+  test('v1-minimal: a locally created session does not reopen after navigating away', async ({
+    page,
+    agent,
+    allow,
+  }) => {
+    await seed(page, agent, { connections: [{ profile: 'v1-minimal' }] });
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v1-minimal');
+    await conn.expand();
+    const project = conn.project('notes');
+    await project.expand();
+    await project.newSessionLink.click();
+    const session = new SessionPage(page);
+    await session.composer.textarea.waitFor({ state: 'visible' });
+    const href = await page.evaluate(() => location.href);
+    // Leave and come back: the session cannot be reopened — no replay
+    // request is even attempted, and the pane explains why. Both navigations
+    // close the page's socket first.
+    allow.socketClose();
+    await page.goto('/');
+    const mark = agent.log.mark();
+    await page.goto(href);
+    await expect(session.errorTitle).toContainText('cannot reopen sessions');
+    await settled(page, agent);
+    expect(agent.log.count('session/load', mark)).toBe(0);
+    expect(agent.log.count('session/resume', mark)).toBe(0);
+  });
+
+  test('a failing session/load surfaces an error pane with a retry', async ({ page, agent }) => {
+    await seed(page, agent, { connections: [{ profile: 'v1' }] });
+    agent.faults.error('session/load', { code: -32002, message: 'oracle: session gone' });
+    await page.goto('/');
+    await openSeededSession(page, agent, {
+      profile: 'v1',
+      connectionName: 'fake-v1',
+      expectError: true,
+    });
+    const session = new SessionPage(page);
+    await expect(session.errorTitle).toContainText('Session not found on this agent');
+    await expect(session.retryButton).toBeVisible();
+  });
+
+  test('a dropped session/new response surfaces in the add-project dialog', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await conn.expand();
+    await conn.addProjectButton.click();
+    // The side effect happens (the session exists on the agent) but the
+    // answer is lost: the 30 s create timeout surfaces in the dialog,
+    // waited out in real time.
+    agent.faults.dropResponse('session/new', { once: true });
+    const dialog = new AddProjectDialog(page);
+    await dialog.fill('/home/user/oracle/dropped');
+    await dialog.create.click();
+    await expect(dialog.creating).toBeVisible();
+    await expect(dialog.error).toContainText('session/new', { timeout: 40_000 });
+    // The fault was once: a retry creates the session and navigates to it.
+    await dialog.fill('/home/user/oracle/dropped');
+    await dialog.create.click();
+    const session = new SessionPage(page);
+    await session.composer.textarea.waitFor({ state: 'visible' });
+    await settled(page, agent);
+    expect(agent.log.count('session/new')).toBe(2);
+  });
+
+  test('a socket dropped during replay reconnects and re-replays', async ({ page, agent }) => {
+    await seed(page, agent, { connections: [{ profile: 'v1' }] });
+    agent.faults.dropSockets({ onMethod: 'session/load' });
+    await page.goto('/');
+    await openSeededSession(page, agent, { profile: 'v1', connectionName: 'fake-v1' });
+    const session = new SessionPage(page);
+    await expect(session.banner).toContainText('Reconnecting');
+    // The reconnect backoff is jittered: real time, bounded by the
+    // row turning back to Connected.
+    const rail = new Rail(page);
+    await expect(rail.connection('fake-v1').row).toHaveAttribute('title', /Connected/, {
+      timeout: 20_000,
+    });
+    const transcript = new Transcript(page);
+    await expect(
+      transcript.userMessage(
+        'The auth test started failing after the last merge. Can you find the regression and fix it?',
+      ),
+    ).toBeVisible();
+    await expect(session.banner).toBeHidden();
+    await settled(page, agent);
+  });
+});
+
+for (const profile of ['v2', 'v1'] satisfies Profile[]) {
+  test.describe(`reopening a session (${profile})`, () => {
+    test('a reopened session has the same entity keys', async ({ page, agent }) => {
+      await seed(page, agent, { connections: [{ profile }] });
+      await page.goto('/');
+      const transcript = new Transcript(page);
+      const keys = async () => {
+        await expect(transcript.agentMessage(/auth test is fixed/)).toBeVisible();
+        return page
+          .locator('.transcript-inner [data-key]')
+          .evaluateAll((els) => els.map((el) => el.getAttribute('data-key')));
+      };
+      await openSeededSession(page, agent, { profile });
+      const first = await keys();
+      expect(first.length).toBeGreaterThan(2);
+
+      // Another session on the same connection, then back: the replay is
+      // the same history, so its entities must carry the same keys, or a
+      // reader's position in it cannot be restored.
+      await openSeededSession(page, agent, { profile, title: 'Refactor transcript rendering' });
+      await expect(transcript.userMessage(/Split the transcript renderer/)).toBeVisible();
+      await openSeededSession(page, agent, { profile });
+      expect(await keys()).toEqual(first);
+      await settled(page, agent);
+    });
+  });
+}

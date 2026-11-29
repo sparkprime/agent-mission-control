@@ -1,0 +1,132 @@
+/**
+ * The routed session screen. It follows the route reactively, so moving
+ * between sessions swaps the open session without rebuilding the shell, and
+ * renders whichever state the store is in: an open error with Retry, the
+ * session, or opening.
+ *
+ * The route carries the session's full address — connection, working
+ * directory, session id — so nothing is looked up to open it.
+ *
+ * While the connection is down the open session stays on screen under a
+ * "read-only" banner; the composer and header explain the state themselves.
+ */
+import { ChangeDetectionStrategy, Component, effect, inject } from '@angular/core';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { SessionStore } from '../../core/state/session.store';
+import { SessionHeader } from './header/header';
+import { Transcript } from './transcript/transcript';
+import { Composer } from './composer/composer';
+import { PlanPanel } from './plan-panel/plan-panel';
+import { Icon } from '../../ui/icon';
+import { AttentionService } from './attention';
+
+@Component({
+  selector: 'app-session-page',
+  imports: [RouterLink, SessionHeader, Transcript, Composer, PlanPanel, Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (sessionStore.openError(); as error) {
+      <div class="pane-error">
+        <app-icon name="error" [size]="20" />
+        <h2>{{ error.title }}</h2>
+        @if (error.detail) {
+          <p class="muted">{{ error.detail }}</p>
+        }
+        <div class="row">
+          <button type="button" class="btn" (click)="retry()">Retry</button>
+          <a class="btn" routerLink="/">All sessions</a>
+        </div>
+      </div>
+    } @else if (sessionStore.current(); as open) {
+      <div class="session">
+        @if (open.model.phase() === 'disconnected') {
+          <div class="banner warn" role="status">
+            <span class="spinner"></span> Reconnecting… the session is read-only until the
+            connection returns.
+          </div>
+        }
+        <app-session-header />
+        <app-transcript
+          [model]="open.model"
+          [generation]="open.generation"
+          [connectionId]="open.connection.id"
+        />
+        <app-plan-panel [model]="open.model" />
+        <app-composer [model]="open.model" />
+      </div>
+    } @else {
+      <div class="pane-status">Opening session…</div>
+    }
+  `,
+  styles: `
+    :host {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+    }
+    .session {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+    }
+    .pane-status,
+    .pane-error {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: var(--pad-md);
+      color: var(--text-muted);
+      padding: var(--pad-lg);
+    }
+    .pane-error h2 {
+      margin: 0;
+      color: var(--text);
+    }
+    .pane-error p {
+      margin: 0;
+      max-width: 46ch;
+      text-align: center;
+    }
+    .banner {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px var(--pad-lg);
+      background: var(--warn-soft);
+      color: var(--warn);
+      font-size: 12.5px;
+      flex: none;
+    }
+  `,
+})
+export class SessionPage {
+  private readonly route = inject(ActivatedRoute);
+  readonly sessionStore = inject(SessionStore);
+  private readonly attention = inject(AttentionService);
+
+  private readonly params = toSignal(this.route.paramMap, {
+    initialValue: this.route.snapshot.paramMap,
+  });
+
+  constructor() {
+    effect(() => {
+      const params = this.params();
+      const connectionId = params.get('connectionId');
+      const sessionId = params.get('sessionId');
+      const cwd = params.get('cwd');
+      if (connectionId && sessionId && cwd) {
+        void this.sessionStore.open(connectionId, sessionId, cwd);
+      }
+    });
+    this.attention.track(this.sessionStore.current);
+  }
+
+  retry(): void {
+    void this.sessionStore.retryOpen();
+  }
+}

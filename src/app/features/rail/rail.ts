@@ -1,0 +1,895 @@
+import { Location } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+} from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
+import { ConnectionService } from '../../core/state/connection.service';
+import type { ConnectionRuntime } from '../../core/state/connection-runtime';
+import { SessionStore } from '../../core/state/session.store';
+import { MenuService } from '../../ui/menu';
+import { Icon } from '../../ui/icon';
+import { colorFor, fullTime, relativeTime } from '../../ui/format';
+import type { Project } from '../../core/state/project-index';
+
+/**
+ * `RailProject` is one project node with its session rows; `Rail` is the
+ * whole tree, one section per connection, plus the footer.
+ */
+@Component({
+  selector: 'app-rail-project',
+  imports: [RouterLink, Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="proj-row" [class.open]="projectOpen()">
+      <button
+        type="button"
+        class="icon-btn chevron"
+        (click)="toggle($event)"
+        [attr.aria-label]="expanded() ? 'Collapse project' : 'Expand project'"
+      >
+        <app-icon [name]="expanded() ? 'chevronDown' : 'chevronRight'" [size]="12" />
+      </button>
+      <span class="proj-icon" [style.background]="color()">{{ initial() }}</span>
+      <a class="proj-label ellipsis grow" [title]="project().cwd" [routerLink]="projectLink()">{{
+        project().label
+      }}</a>
+      <button
+        type="button"
+        class="icon-btn row-action"
+        (click)="menuFor($event)"
+        aria-label="Project actions"
+      >
+        <app-icon name="more" [size]="14" />
+      </button>
+      <a
+        class="icon-btn new-session"
+        [routerLink]="newSessionLink()"
+        aria-label="New session in this project"
+        title="New session"
+      >
+        <app-icon name="plus" [size]="12" />
+      </a>
+    </div>
+    @if (expanded()) {
+      <div class="sessions" role="group">
+        @for (root of project().roots; track root.session.sessionId) {
+          <div class="session-item" role="none">
+            <a
+              class="session-row"
+              role="treeitem"
+              [class.active]="activeSessionId() === root.session.sessionId"
+              [attr.aria-selected]="activeSessionId() === root.session.sessionId"
+              [attr.aria-current]="activeSessionId() === root.session.sessionId ? 'page' : null"
+              [routerLink]="sessionLink(root.session)"
+              [title]="sessionTitle(root.session)"
+            >
+              @if (running(root.session.sessionId)) {
+                <span class="spinner" aria-label="Running"></span>
+              }
+              @if (needsInput(root.session.sessionId)) {
+                <span class="dot warn attention" aria-label="Needs input"></span>
+              }
+              <span class="session-title ellipsis grow">{{
+                root.session.title || 'Untitled'
+              }}</span>
+              <span class="session-time">{{
+                root.session.updatedAt ? relativeTime(root.session.updatedAt, now()) : ''
+              }}</span>
+            </a>
+            <button
+              type="button"
+              class="icon-btn row-action session-action"
+              (click)="sessionMenu(root.session, $event)"
+              [attr.aria-label]="'Actions for ' + (root.session.title || 'Untitled')"
+            >
+              <app-icon name="moreVertical" [size]="14" />
+            </button>
+          </div>
+          @if (root.children.length > 0) {
+            <div
+              class="child-rows"
+              role="group"
+              [attr.aria-label]="'Subagents of ' + (root.session.title || 'Untitled')"
+            >
+              @for (child of root.children; track child.sessionId) {
+                <div class="session-item" role="none">
+                  <a
+                    class="session-row child"
+                    role="treeitem"
+                    [class.active]="activeSessionId() === child.sessionId"
+                    [attr.aria-selected]="activeSessionId() === child.sessionId"
+                    [attr.aria-current]="activeSessionId() === child.sessionId ? 'page' : null"
+                    [routerLink]="sessionLink(child)"
+                    [title]="childTitle(child)"
+                  >
+                    <app-icon name="bot" [size]="11" />
+                    @if (childRunning(child.sessionId)) {
+                      <span class="spinner" aria-label="Running"></span>
+                    }
+                    @if (childNeedsInput(child.sessionId)) {
+                      <span class="dot warn attention" aria-label="Needs input"></span>
+                    }
+                    <span class="session-title ellipsis grow">{{ child.title || 'Subagent' }}</span>
+                    <span class="session-time">{{
+                      child.updatedAt ? relativeTime(child.updatedAt, now()) : ''
+                    }}</span>
+                  </a>
+                  <button
+                    type="button"
+                    class="icon-btn row-action session-action"
+                    (click)="sessionMenu(child, $event)"
+                    [attr.aria-label]="'Actions for ' + (child.title || 'Subagent')"
+                  >
+                    <app-icon name="moreVertical" [size]="14" />
+                  </button>
+                </div>
+              }
+            </div>
+          }
+        }
+        @if (runtime().hasMoreForProject(project().cwd)) {
+          <button
+            type="button"
+            class="show-older"
+            aria-label="Show older"
+            title="Show older sessions"
+            [disabled]="runtime().listing()"
+            (click)="runtime().loadMoreForProject(project().cwd)"
+          >
+            @if (runtime().listing()) {
+              <span class="spinner"></span>
+            }
+            More
+          </button>
+        }
+      </div>
+    }
+  `,
+  styles: `
+    .proj-row {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 1px var(--pad-sm);
+      margin: 1px 8px 1px 24px;
+      border-radius: var(--radius-sm);
+      min-height: var(--row-height);
+    }
+    .row-action {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .proj-row:hover .row-action,
+    .proj-row:focus-within .row-action,
+    .session-item:hover .row-action,
+    .session-item:focus-within .row-action {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    /* Quiet until the row is in use; always there on touch and for the open project. */
+    .new-session {
+      opacity: 0;
+      transition: opacity 0.12s var(--ease);
+    }
+    .proj-row:hover .new-session,
+    .proj-row:focus-within .new-session,
+    .proj-row.open .new-session {
+      opacity: 1;
+    }
+    @media (hover: none) {
+      .new-session {
+        opacity: 1;
+      }
+    }
+    .chevron {
+      width: 18px;
+      height: 18px;
+    }
+    .proj-icon {
+      width: 18px;
+      height: 18px;
+      margin-right: 4px;
+      border-radius: 6px;
+      color: #fff;
+      font-size: 10.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+    .proj-label {
+      color: var(--text);
+      text-decoration: none;
+      padding: 2px 0;
+      font-size: 12px;
+      font-weight: 400;
+    }
+    .sessions {
+      display: flex;
+      flex-direction: column;
+      margin: 0 8px 4px 68px;
+    }
+    .session-item {
+      position: relative;
+    }
+    /* The menu button sits over the row's age, which it replaces while the row is in use. */
+    .session-action {
+      position: absolute;
+      top: 50%;
+      right: 2px;
+      transform: translateY(-50%);
+      width: 22px;
+      height: 22px;
+    }
+    .session-item:hover .session-time,
+    .session-item:focus-within .session-time {
+      visibility: hidden;
+    }
+    @media (hover: none) {
+      .session-action {
+        opacity: 1;
+        pointer-events: auto;
+      }
+      .session-row {
+        padding-right: 28px;
+      }
+      .session-item:hover .session-time,
+      .session-item:focus-within .session-time {
+        visibility: visible;
+      }
+    }
+    .session-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      min-height: 26px;
+      border-radius: var(--radius-sm);
+      color: var(--text-muted);
+      text-decoration: none;
+    }
+    .session-row.active {
+      background: var(--bg-inset);
+      color: var(--text);
+    }
+    .child-rows {
+      display: flex;
+      flex-direction: column;
+      margin: 0 0 2px 26px;
+      padding-left: 10px;
+      border-left: 1px solid var(--border);
+    }
+    .session-row.child {
+      min-height: 24px;
+      font-size: 11.5px;
+      color: var(--text-faint);
+    }
+    .session-row.child .session-time {
+      font-size: 10.5px;
+    }
+    .session-title {
+      font-size: 12px;
+    }
+    .session-time {
+      color: var(--text-faint);
+      font-size: 11px;
+      font-weight: 400;
+      flex: none;
+      font-variant-numeric: tabular-nums;
+    }
+    .attention {
+      width: 7px;
+      height: 7px;
+    }
+    .show-older {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      align-self: flex-start;
+      padding: 2px 8px;
+      border-radius: var(--radius-sm);
+      color: var(--text-faint);
+      font-size: 11.5px;
+    }
+    .show-older:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text);
+    }
+  `,
+})
+class RailProject {
+  readonly runtime = input.required<ConnectionRuntime>();
+  readonly project = input.required<Project>();
+
+  private readonly menuService = inject(MenuService);
+  private readonly sessionStore = inject(SessionStore);
+  private readonly router = inject(Router);
+  private readonly location = inject(Location);
+
+  readonly color = computed(() => colorFor(this.project().cwd));
+  readonly initial = computed(() => (this.project().label.trim()[0] ?? '?').toUpperCase());
+  readonly expanded = computed(() => this.runtime().isProjectExpanded(this.project().cwd));
+  readonly activeSessionId = computed(() => {
+    const open = this.sessionStore.current();
+    return open && open.connection.id === this.runtime().id ? open.sessionId : null;
+  });
+  readonly now = signal(Date.now());
+  readonly newSessionLink = computed(() => [
+    '/c',
+    this.runtime().id,
+    'd',
+    this.project().cwd,
+    'new',
+  ]);
+  readonly projectLink = computed(() => ['/c', this.runtime().id, 'd', this.project().cwd]);
+
+  constructor() {
+    setInterval(() => this.now.set(Date.now()), 60_000);
+  }
+
+  projectOpen(): boolean {
+    const open = this.sessionStore.current();
+    return !!open && open.connection.id === this.runtime().id && open.cwd === this.project().cwd;
+  }
+
+  running(sessionId: string): boolean {
+    const open = this.sessionStore.current();
+    return !!open && open.sessionId === sessionId && open.model.state().activity === 'running';
+  }
+
+  needsInput(sessionId: string): boolean {
+    const open = this.sessionStore.current();
+    return !!open && open.sessionId === sessionId && open.model.pending().length > 0;
+  }
+
+  /** The association's reported state wins; the open session's own state is the fallback. */
+  childRunning(sessionId: string): boolean {
+    const assocState = this.runtime().subagents.associationOf(sessionId)?.state?.state;
+    if (assocState) return assocState === 'running';
+    const open = this.sessionStore.current();
+    return !!open && open.sessionId === sessionId && open.model.state().activity === 'running';
+  }
+
+  childNeedsInput(sessionId: string): boolean {
+    const assocState = this.runtime().subagents.associationOf(sessionId)?.state?.state;
+    if (assocState) return assocState === 'requires_action';
+    const open = this.sessionStore.current();
+    return !!open && open.sessionId === sessionId && open.model.pending().length > 0;
+  }
+
+  childTitle(child: { sessionId: string; title?: string | null }): string {
+    const assoc = this.runtime().subagents.associationOf(child.sessionId);
+    const title = child.title || assoc?.title || `Subagent (${child.sessionId.slice(0, 8)})`;
+    const parent = assoc?.parentSessionId;
+    const state = assoc?.state?.state;
+    const hints: string[] = [];
+    if (parent) hints.push(`parent ${parent}`);
+    if (state) hints.push(state);
+    return hints.length > 0 ? `${title}\n${hints.join(' · ')}` : title;
+  }
+
+  /**
+   * The row's link: the session's full address, the `cwd` it runs in included.
+   * Each row carries its own — a subagent child may run in another directory
+   * than the project it is nested under. A child the announcement gave no
+   * `cwd` inherits its parent's, which is the project it nests under (ACP
+   * says an unset child `cwd` means the parent's).
+   */
+  sessionLink(session: { sessionId: string; cwd: string }): unknown[] {
+    return [
+      '/c',
+      this.runtime().id,
+      'd',
+      session.cwd || this.project().cwd,
+      's',
+      session.sessionId,
+    ];
+  }
+
+  /**
+   * The row's own link as a full URL for `window.open`, built the way
+   * `routerLink` builds the row's `href`: the router's serialisation with the
+   * deployment base prepended (`Location.prepareExternalUrl`). The Pages
+   * build mounts the app under a base path (`--base-href`), so a hand-built
+   * path would open off-site.
+   */
+  sessionHref(session: { sessionId: string; cwd: string }): string {
+    return this.location.prepareExternalUrl(
+      this.router.serializeUrl(this.router.createUrlTree(this.sessionLink(session))),
+    );
+  }
+
+  protected readonly relativeTime = relativeTime;
+
+  sessionMenu(session: { sessionId: string; cwd: string }, event: Event): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const runtime = this.runtime();
+    const canDelete = runtime.capabilities()?.session.delete === true;
+    // A subagent child belongs to its parent's tree on the agent; the client
+    // does not delete it.
+    const isChild = runtime.subagents.associations().has(session.sessionId);
+    this.menuService.open(event.target as HTMLElement, [
+      {
+        label: 'Open in new tab',
+        icon: 'external',
+        action: () => window.open(this.sessionHref(session), '_blank'),
+      },
+      {
+        label: 'Copy session id',
+        icon: 'copy',
+        action: () => void navigator.clipboard?.writeText(session.sessionId),
+      },
+      { separator: true },
+      {
+        label: 'Delete',
+        icon: 'trash',
+        danger: true,
+        disabled: !canDelete || isChild,
+        hint: canDelete && !isChild ? undefined : isChild ? 'a subagent session' : 'not supported',
+        action: () => {
+          const api = runtime.sessionApi();
+          if (!api || !confirm('Delete this session on the agent?')) return;
+          void api
+            .remove(session.sessionId)
+            .then(() => runtime.removeLocalSession(session.sessionId));
+        },
+      },
+    ]);
+  }
+
+  sessionTitle(session: {
+    title?: string | null;
+    sessionId: string;
+    updatedAt?: string | null;
+  }): string {
+    const title = session.title || `Untitled (${session.sessionId.slice(0, 8)})`;
+    return session.updatedAt ? `${title}\n${fullTime(session.updatedAt)}` : title;
+  }
+
+  toggle(event: Event): void {
+    event.stopPropagation();
+    const runtime = this.runtime();
+    const next = !this.expanded();
+    runtime.setProjectExpanded(this.project().cwd, next);
+    if (next) void runtime.loadProjectSessions(this.project().cwd);
+  }
+
+  menuFor(event: Event): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.menuService.open(event.target as HTMLElement, [
+      {
+        label: 'Copy path',
+        icon: 'copy',
+        action: () => void navigator.clipboard?.writeText(this.project().cwd),
+      },
+    ]);
+  }
+}
+
+@Component({
+  selector: 'app-rail',
+  imports: [RouterLink, Icon, RailProject],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="rail" role="tree" aria-label="Sessions">
+      <div class="rail-scroll">
+        @for (runtime of runtimes(); track runtime.id) {
+          <section class="conn" [attr.aria-expanded]="runtime.expanded()">
+            <!-- The whole-row click is a pointer-only convenience: the chevron button
+                 beside it is the keyboard path to the same toggle. -->
+            <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events, @angular-eslint/template/interactive-supports-focus -->
+            <div
+              class="conn-row"
+              role="treeitem"
+              [class.active-conn]="isActiveConnection(runtime.id)"
+              [attr.aria-selected]="isActiveConnection(runtime.id)"
+              [class.disabled]="runtime.status() === 'disabled'"
+              (click)="toggleConnection(runtime, $event)"
+              [title]="connLabel(runtime)"
+            >
+              <button
+                type="button"
+                class="icon-btn chevron"
+                [class.danger]="runtime.status() === 'error'"
+                [class.warn]="runtime.status() === 'auth-required'"
+                (click)="toggleConnection(runtime, $event)"
+                [attr.aria-label]="connLabel(runtime)"
+                [title]="connLabel(runtime)"
+              >
+                @if (connIcon(runtime); as icon) {
+                  <app-icon [name]="icon" [size]="connIconSize(runtime)" />
+                } @else {
+                  <span class="spinner" aria-hidden="true"></span>
+                }
+              </button>
+              <a
+                class="conn-name ellipsis grow"
+                [routerLink]="['/c', runtime.id]"
+                (click)="$event.stopPropagation()"
+                title="Show this connection's sessions"
+                >{{ runtime.config.name }}</a
+              >
+              <span class="agent-name ellipsis">{{ agentLabel(runtime) }}</span>
+              <button
+                type="button"
+                class="icon-btn row-action"
+                (click)="connectionMenu(runtime, $event)"
+                aria-label="Connection actions"
+              >
+                <app-icon name="more" [size]="14" />
+              </button>
+            </div>
+
+            @if (runtime.expanded()) {
+              @switch (runtime.status()) {
+                @case ('error') {
+                  <div class="conn-error">
+                    <app-icon name="error" [size]="13" />
+                    <span class="ellipsis grow" [title]="runtime.errorText() ?? ''">{{
+                      runtime.errorText() ?? 'Connection failed'
+                    }}</span>
+                    <button type="button" class="btn small" (click)="runtime.reconnect()">
+                      Reconnect
+                    </button>
+                  </div>
+                }
+                @case ('auth-required') {
+                  <div class="conn-error warn">
+                    <app-icon name="key" [size]="13" />
+                    <span class="ellipsis grow">Authentication required — see Connections</span>
+                    <a class="btn small" routerLink="/connections">Open</a>
+                  </div>
+                }
+                @case ('disabled') {
+                  <div class="conn-status">
+                    <app-icon name="zap" [size]="13" />
+                    <span class="ellipsis grow">Connection disabled</span>
+                    <button type="button" class="btn small" (click)="runtime.setEnabled(true)">
+                      Enable
+                    </button>
+                  </div>
+                }
+                @default {
+                  <div class="row-add">
+                    <button type="button" class="add-btn" (click)="addProject(runtime)">
+                      <app-icon name="plus" [size]="11" /> Add project
+                    </button>
+                  </div>
+                  @if (runtime.listing() && runtime.projects().length === 0) {
+                    <div class="conn-status"><span class="spinner"></span> Loading sessions…</div>
+                  }
+                  @for (project of runtime.projects(); track project.cwd) {
+                    <app-rail-project [runtime]="runtime" [project]="project" />
+                  }
+                  @if (runtime.hasMore()) {
+                    <button
+                      type="button"
+                      class="show-older"
+                      aria-label="Show older"
+                      title="Show older sessions"
+                      [disabled]="runtime.listing()"
+                      (click)="runtime.loadMore()"
+                    >
+                      @if (runtime.listing()) {
+                        <span class="spinner"></span>
+                      }
+                      More
+                    </button>
+                  }
+                }
+              }
+            }
+          </section>
+        }
+      </div>
+
+      <div class="rail-foot">
+        <button type="button" class="foot-btn" routerLink="/connections">
+          <app-icon name="plug" [size]="14" />
+          <span>Connection</span>
+        </button>
+        <button type="button" class="foot-btn" routerLink="/settings" aria-label="Settings">
+          <app-icon name="settings" [size]="14" />
+        </button>
+      </div>
+    </div>
+  `,
+  styles: `
+    /*
+     * The rail is a flex item of the shell's rail pane, whose width is the
+     * user's resize. A flex item's automatic minimum size is its content's
+     * min-content width — the longest no-wrap session title — so without
+     * min-width: 0 the rail grows past the pane and its rows spill over the
+     * pane's background and border. With it, rows are laid out inside the
+     * pane and the .ellipsis titles truncate.
+     */
+    :host {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .rail {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+      width: 100%;
+    }
+    .rail-scroll {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      padding: var(--pad-sm) 0 var(--pad-lg);
+    }
+    .conn {
+      margin-bottom: var(--pad-md);
+    }
+    .conn + .conn {
+      border-top: 1px solid var(--border);
+      padding-top: var(--pad-md);
+    }
+    .conn-row {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px var(--pad-sm);
+      margin: 0 8px;
+      border-radius: var(--radius-sm);
+      min-height: var(--row-height);
+      cursor: pointer;
+      user-select: none;
+    }
+    .conn-row.disabled {
+      color: var(--text-faint);
+    }
+    .conn-row.disabled .chevron {
+      color: var(--text-faint);
+    }
+    .row-action {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .conn-row:hover .row-action,
+    .conn-row:focus-within .row-action {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .chevron.danger {
+      color: var(--danger);
+    }
+    .chevron.warn {
+      color: var(--amber);
+    }
+    .conn-name {
+      font-weight: 400;
+      font-size: 12px;
+      color: var(--text);
+      text-decoration: none;
+    }
+    .agent-name {
+      color: var(--text-faint);
+      font-size: 11.5px;
+      flex: none;
+      max-width: 40%;
+    }
+    .chevron {
+      width: 18px;
+      height: 18px;
+    }
+    .conn-error {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 2px 12px;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--danger-soft);
+      color: var(--danger);
+      font-size: 12px;
+    }
+    .conn-error.warn {
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+    .conn-status {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text-faint);
+      padding: 4px 16px;
+      font-size: 12px;
+    }
+    .row-add {
+      padding: 1px 8px 1px 34px;
+    }
+    .add-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 6px;
+      border-radius: var(--radius-sm);
+      color: var(--text-faint);
+      font-size: 12px;
+    }
+    .show-older {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin: 2px 8px 0 34px;
+      padding: 2px 6px;
+      border-radius: var(--radius-sm);
+      color: var(--text-faint);
+      font-size: 11.5px;
+    }
+    .show-older:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text);
+    }
+    .rail-foot {
+      display: flex;
+      gap: var(--pad-xs);
+      padding: var(--pad-md);
+      border-top: 1px solid var(--border);
+    }
+    .foot-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      color: var(--text-muted);
+      flex: 1;
+      justify-content: center;
+    }
+    .foot-btn:last-child {
+      flex: none;
+    }
+    .foot-btn:first-child {
+      justify-content: flex-start;
+    }
+  `,
+})
+export class Rail {
+  private readonly connections = inject(ConnectionService);
+  private readonly sessionStore = inject(SessionStore);
+  private readonly menu = inject(MenuService);
+  private readonly router = inject(Router);
+
+  readonly runtimes = this.connections.runtimes;
+
+  readonly openSession = this.sessionStore.current;
+
+  constructor() {
+    effect(() => {
+      const open = this.openSession();
+      if (!open) return;
+      // `untracked`: the effect expands the path once, when the session
+      // becomes current — it must not keep it expanded. With the expansion
+      // reads tracked, every collapse re-ran this effect, which instantly
+      // re-expanded the connection and project owning the current session.
+      untracked(() => {
+        const runtime = this.connections.get(open.connection.id);
+        if (runtime && !runtime.expanded()) runtime.setExpanded(true);
+        if (runtime && !runtime.isProjectExpanded(open.cwd)) {
+          runtime.setProjectExpanded(open.cwd, true);
+        }
+      });
+    });
+  }
+
+  toggleConnection(runtime: ConnectionRuntime, event: Event): void {
+    event.stopPropagation();
+    if (runtime.status() === 'ready' || runtime.status() === 'disabled') {
+      runtime.setExpanded(!runtime.expanded());
+    } else {
+      // Never collapses: a not-connected row stays open so the click retries.
+      runtime.setExpanded(true);
+    }
+  }
+
+  isActiveConnection(connId: string): boolean {
+    return this.openSession()?.connection.id === connId;
+  }
+
+  /** The head glyph of a connection row; null means a spinner. */
+  connIcon(runtime: ConnectionRuntime): string | null {
+    switch (runtime.status()) {
+      case 'ready':
+        return runtime.expanded() ? 'chevronDown' : 'chevronRight';
+      case 'auth-required':
+        return 'key';
+      case 'connecting':
+      case 'initializing':
+      case 'reconnecting':
+        return null; // spinner
+      default:
+        // idle (never opened), error (failed), disabled (turned off)
+        return 'plugOff';
+    }
+  }
+
+  /** Chevrons are single light strokes; the denser glyphs need a pixel more. */
+  connIconSize(runtime: ConnectionRuntime): number {
+    return runtime.status() === 'ready' ? 12 : 13;
+  }
+
+  /** Tooltip and accessible label for the glyph. */
+  connLabel(runtime: ConnectionRuntime): string {
+    switch (runtime.status()) {
+      case 'ready':
+        return runtime.expanded() ? 'Connected — collapse' : 'Connected — expand';
+      case 'connecting':
+      case 'initializing':
+        return 'Connecting…';
+      case 'reconnecting':
+        return `${runtime.errorText() ?? 'Connection lost'} — reconnecting…`;
+      case 'auth-required':
+        return 'Authentication required — see Connections';
+      case 'error':
+        return `${runtime.errorText() ?? 'Connection failed'} — click to reconnect`;
+      case 'disabled':
+        return runtime.expanded()
+          ? 'Connection disabled — collapse'
+          : 'Connection disabled — expand to enable';
+      default:
+        return 'Not connected — click to connect';
+    }
+  }
+
+  agentLabel(runtime: ConnectionRuntime): string {
+    const info = runtime.agentInfo();
+    if (!info) return '';
+    const name = info.title ?? info.name;
+    return info.version ? `${name} ${info.version}` : name;
+  }
+
+  connectionMenu(runtime: ConnectionRuntime, event: Event): void {
+    event.stopPropagation();
+    this.menu.open(event.target as HTMLElement, [
+      { label: 'Refresh sessions', icon: 'refresh', action: () => void runtime.refresh() },
+      { label: 'Reconnect', icon: 'plug', action: () => runtime.reconnect() },
+      { separator: true },
+      {
+        label: runtime.config.enabled ? 'Disable' : 'Enable',
+        icon: 'zap',
+        action: () => runtime.setEnabled(!runtime.config.enabled),
+      },
+      {
+        label: 'Edit…',
+        icon: 'edit',
+        action: () => void this.router.navigate(['/connections'], { fragment: runtime.id }),
+      },
+      { separator: true },
+      {
+        label: 'Remove',
+        icon: 'trash',
+        danger: true,
+        action: () => {
+          if (confirm(`Remove connection "${runtime.config.name}"?`)) {
+            this.connections.removeConnection(runtime.id);
+          }
+        },
+      },
+    ]);
+  }
+
+  addProject(runtime: ConnectionRuntime): void {
+    void this.router.navigate(['/connections', 'add-project', runtime.id]);
+  }
+
+  protected readonly relativeTime = relativeTime;
+  protected readonly fullTime = fullTime;
+}

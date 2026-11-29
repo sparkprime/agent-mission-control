@@ -1,0 +1,401 @@
+/**
+ * The browser-wide state: one JSON document under a single `localStorage`
+ * key, shared by every tab of this origin.
+ *
+ * - connections: id, name, URL, enabled flag and order;
+ * - display preferences;
+ * - the subagent cache (`PersistedSubagent`) and the usage cache
+ *   (`PersistedUsage`) — the two exceptions to "the agent re-provides
+ *   everything": facts some agents only ever report live, never in a replay,
+ *   so a reload that cannot ask for them keeps the last one seen here;
+ * - the recent-models list (`PersistedModelPick`) — the model-category
+ *   options the user last picked per connection. Not a cache of reported
+ *   facts: the model a new session should start on is the one thing no agent
+ *   can re-provide, because no session exists yet to ask, so the browser
+ *   remembers the picks (`docs/decisions/recent-models.md`).
+ *
+ * Deliberately not stored: session ids, titles, transcripts, a session's
+ * config option values, drafts and anything else the agent can re-provide.
+ * The recent-models list is the one carve-out: it stores choices, not
+ * reported state. The one route-related hint, a session's `cwd`, lives in
+ * the URL only. A tab's own
+ * view of the app (rail expansion and size, per-block expansion) lives in the
+ * tab document (`tab-store.ts`), not here.
+ *
+ * Multi-tab: every change is a `mutate`, a function applied to freshly-read
+ * storage in one synchronous read → apply → write, so a tab never writes from
+ * a stale copy of the document — it merges into whatever the other tabs
+ * committed — and two tabs cannot tear the write, because each `mutate` runs
+ * as one uninterruptible task. A `storage` listener re-reads the document when
+ * another tab writes it, so a tab that only reads follows along. The one
+ * conflict a user can hit is editing a connection that another tab removed
+ * since it was read: `updateConnection` reports it, and the connections
+ * dialog says so instead of closing.
+ *
+ * Known limits of the contract:
+ *
+ * - Connection URLs, including any token in them, are stored in plain text.
+ *   XSS in this app would expose them, which is part of why agent output is
+ *   treated as untrusted.
+ * - `localStorage` is per browser and per origin (scheme, host and port), so
+ *   another port or host starts with no connections. There is no export or
+ *   import.
+ *
+ * Versioning: the document carries a `version`, and `load` runs the
+ * `migrations` from the stored version up to the current one, then
+ * `normalizeDoc` repairs the shape. Normalising drops malformed connection
+ * entries, fills in missing preferences with defaults, and is what keeps a
+ * hand-edited or older document loadable. A document that cannot be parsed is
+ * discarded and replaced by a fresh one. A version newer than this code is
+ * read as is and rewritten at the current version. Write failures (storage
+ * full or unavailable) are ignored: the tab keeps working in memory.
+ */
+import { computed, Injectable, signal, type Signal } from '@angular/core';
+import type { Cost } from '../acp/model/types';
+
+export interface PersistedConnection {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  order: number;
+}
+
+export interface DisplayPreferences {
+  theme: 'system' | 'light' | 'dark';
+  density: 'comfortable' | 'compact';
+  collapseThinking: boolean;
+  collapseToolCalls: boolean;
+  /** `true`: Enter sends, Shift+Enter newline. `false`: the reverse. */
+  enterToSend: boolean;
+  /** What to do with a never-prompted, empty session on leave. */
+  deleteEmptySessions: 'always' | 'ask' | 'never';
+  /** Browser notifications for hidden-tab attention (off until enabled). */
+  notifications: boolean;
+  /** Diff rendering preference: 'unified' | 'split'. */
+  diffView: 'unified' | 'split';
+  /** Connect to every enabled connection when the app loads. */
+  autoConnect: boolean;
+}
+
+/**
+ * A cached subagent association, per connection. Only what the agent itself
+ * reported, and only identity and display fields (see `SubagentRegistry` for
+ * why the rest is not cached). The cache exists because opencode reports child
+ * sessions live but never replays the relationship, so a reload that opens
+ * the child directly, with no parent replay, would otherwise lose the nesting.
+ * Opening the parent re-derives the tree and refreshes the cache.
+ */
+export interface PersistedSubagent {
+  sessionId: string;
+  parentSessionId: string;
+  title: string | null;
+  description: string | null;
+  cwd: string | null;
+  additionalDirectories: string[] | null;
+  /** How the association was learned: `announced` | `extension` | `inferred`. */
+  source: string;
+}
+
+/**
+ * A cached usage report, per connection and session. Agents exist that send
+ * `usage_update` live but never replay it, so a session reopened here would
+ * otherwise show no context usage until its next turn ends here. The cache is
+ * the last report that reached this browser — `at` is when — and the agent
+ * overwrites it in the model on every report it does send. See
+ * `ConnectionService.persistUsage` for the write path and
+ * `SessionStore.openWithCwd` for the read.
+ */
+export interface PersistedUsage {
+  used: number;
+  size: number;
+  cost: Cost | null;
+  /** When the report reached this client, ISO. */
+  at: string;
+}
+
+/**
+ * One remembered model pick: the value id the user set on the option with
+ * this `configId`. Per connection the picks are kept newest first,
+ * deduplicated and capped. The agent re-provides every open session's
+ * current values; what it cannot provide is the model a session that does
+ * not exist yet should start on, so the browser remembers the choices. New
+ * sessions start on the newest still-offered pick
+ * (`SessionStore.applyRememberedModels`), and the config bar heads its
+ * model picker with the rest (`config-bar.ts`). See
+ * `docs/decisions/recent-models.md`.
+ */
+export interface PersistedModelPick {
+  configId: string;
+  value: string;
+}
+
+export interface PersistedDoc {
+  version: number;
+  connections: PersistedConnection[];
+  prefs: DisplayPreferences;
+  /** Per connection id: the cached subagent associations. */
+  subagents: Record<string, PersistedSubagent[]>;
+  /** Per connection id, per session id: the cached usage report. */
+  usage: Record<string, Record<string, PersistedUsage>>;
+  /** Per connection id: the remembered model picks, newest first, capped. */
+  recentModels: Record<string, PersistedModelPick[]>;
+}
+
+const STORAGE_KEY = 'agent-mission-control:v1';
+const CURRENT_VERSION = 5;
+
+function defaultPreferences(): DisplayPreferences {
+  return {
+    theme: 'system',
+    density: 'comfortable',
+    collapseThinking: true,
+    collapseToolCalls: true,
+    enterToSend: true,
+    deleteEmptySessions: 'always',
+    notifications: false,
+    diffView: 'unified',
+    autoConnect: true,
+  };
+}
+
+/** Migrations keyed by the version they upgrade from. A missing one just bumps the version. */
+const migrations: Record<number, (doc: Record<string, unknown>) => Record<string, unknown>> = {
+  // v0 → v1: the doc gains its version field. `version` must come after the
+  // spread, or the old value survives and `load` migrates forever.
+  0: (doc) => ({ ...doc, version: 1 }),
+  // v1 → v2: rail expansion leaves the shared document for the tab document
+  // (`tab-store.ts`). `normalizeDoc` drops the field.
+  1: (doc) => ({ ...doc, version: 2 }),
+  // v2 → v3: the document gains the usage cache. `normalizeDoc` fills it in.
+  2: (doc) => ({ ...doc, version: 3 }),
+  // v3 → v4: `collapseToolGroups` becomes `collapseToolCalls` — the row it
+  // steers is the individual tool call, not a group. The value carries over.
+  3: (doc) => {
+    const { collapseToolGroups, ...prefs } = (doc.prefs ?? {}) as Record<string, unknown>;
+    return {
+      ...doc,
+      version: 4,
+      prefs: { ...prefs, collapseToolCalls: collapseToolGroups ?? true },
+    };
+  },
+  // v4 → v5: the document gains the recent-models list. `normalizeDoc` fills
+  // it in.
+  4: (doc) => ({ ...doc, version: 5 }),
+};
+
+/** What a `mutate` returns from its function when the change cannot apply. */
+export const conflict = Symbol('conflict');
+
+@Injectable({ providedIn: 'root' })
+export class PersistenceStore {
+  private readonly docInternal = signal<PersistedDoc>(this.load());
+
+  /** The whole document, for the one consumer that reconciles per-connection state. */
+  readonly doc: Signal<PersistedDoc> = this.docInternal;
+
+  readonly connections = computed(() => this.docInternal().connections);
+  readonly prefs = computed(() => this.docInternal().prefs);
+  /** Cached subagent associations, per connection id. */
+  readonly subagents = computed(() => this.docInternal().subagents);
+  /** Cached usage reports, per connection id. */
+  readonly usage = computed(() => this.docInternal().usage);
+  /** Remembered model picks, per connection id. */
+  readonly recentModels = computed(() => this.docInternal().recentModels);
+
+  private readonly listeners = new Set<(doc: PersistedDoc) => void>();
+
+  constructor() {
+    if (typeof window === 'undefined') return;
+    // Another tab wrote the document: follow it. This tab's own writes need
+    // no event — `mutate` has already read the result back into the signal.
+    window.addEventListener('storage', (event) => {
+      if (event.key !== STORAGE_KEY) return;
+      const doc = this.load();
+      this.docInternal.set(doc);
+      this.emit(doc);
+    });
+  }
+
+  /**
+   * Called after every change to the document — this tab's or another tab's —
+   * with the new document. For state a signal cannot carry: the runtimes in
+   * `ConnectionService` are sockets, not derivations.
+   */
+  onChange(listener: (doc: PersistedDoc) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  updatePrefs(patch: Partial<DisplayPreferences>): void {
+    this.mutate((doc) => ({ ...doc, prefs: { ...doc.prefs, ...patch } }));
+  }
+
+  /**
+   * Apply one change to the document. The function receives freshly-read
+   * storage — so it merges into whatever the other tabs committed since this
+   * tab last looked — and returns the next document, the same document to
+   * write nothing, or `conflict` when the change cannot apply (then nothing
+   * is written and nothing is emitted).
+   */
+  mutate(
+    op: (doc: PersistedDoc) => PersistedDoc | typeof conflict,
+  ): PersistedDoc | typeof conflict {
+    const base = this.load();
+    const next = op(base);
+    if (next === conflict) return conflict;
+    if (next !== base) this.save(next);
+    this.docInternal.set(next);
+    this.emit(next);
+    return next;
+  }
+
+  private emit(doc: PersistedDoc): void {
+    for (const listener of [...this.listeners]) listener(doc);
+  }
+
+  private load(): PersistedDoc {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return freshDoc();
+      let doc = JSON.parse(raw) as Record<string, unknown>;
+      let version = typeof doc.version === 'number' ? doc.version : 0;
+      while (version < CURRENT_VERSION) {
+        const migrate = migrations[version];
+        doc = migrate ? migrate(doc) : { ...doc, version: version + 1 };
+        version = typeof doc.version === 'number' ? doc.version : version + 1;
+      }
+      return normalizeDoc(doc);
+    } catch {
+      return freshDoc();
+    }
+  }
+
+  private save(doc: PersistedDoc): void {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
+    } catch {
+      // Storage full or unavailable: the app still works for this tab.
+    }
+  }
+}
+
+function freshDoc(): PersistedDoc {
+  return {
+    version: CURRENT_VERSION,
+    connections: [],
+    prefs: defaultPreferences(),
+    subagents: {},
+    usage: {},
+    recentModels: {},
+  };
+}
+
+function normalizeSubagents(raw: unknown): Record<string, PersistedSubagent[]> {
+  const out: Record<string, PersistedSubagent[]> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [connectionId, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(list)) continue;
+    const entries = list
+      .map((entry): PersistedSubagent | null => {
+        const o = entry as Record<string, unknown>;
+        if (typeof o?.sessionId !== 'string' || typeof o?.parentSessionId !== 'string') return null;
+        return {
+          sessionId: o.sessionId,
+          parentSessionId: o.parentSessionId,
+          title: typeof o.title === 'string' ? o.title : null,
+          description: typeof o.description === 'string' ? o.description : null,
+          cwd: typeof o.cwd === 'string' ? o.cwd : null,
+          additionalDirectories: Array.isArray(o.additionalDirectories)
+            ? o.additionalDirectories.filter((d): d is string => typeof d === 'string')
+            : null,
+          source: typeof o.source === 'string' ? o.source : 'extension',
+        } satisfies PersistedSubagent;
+      })
+      .filter((entry): entry is PersistedSubagent => entry !== null);
+    if (entries.length > 0) out[connectionId] = entries;
+  }
+  return out;
+}
+
+function normalizeUsage(raw: unknown): Record<string, Record<string, PersistedUsage>> {
+  const out: Record<string, Record<string, PersistedUsage>> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [connectionId, sessions] of Object.entries(raw as Record<string, unknown>)) {
+    if (!sessions || typeof sessions !== 'object' || Array.isArray(sessions)) continue;
+    const entries: Record<string, PersistedUsage> = {};
+    for (const [sessionId, value] of Object.entries(sessions as Record<string, unknown>)) {
+      const o = value as Record<string, unknown>;
+      if (typeof o?.used !== 'number' || typeof o?.size !== 'number' || typeof o?.at !== 'string') {
+        continue;
+      }
+      const cost = o.cost as Record<string, unknown> | null | undefined;
+      entries[sessionId] = {
+        used: o.used,
+        size: o.size,
+        cost:
+          cost && typeof cost === 'object' && typeof cost.amount === 'number'
+            ? {
+                amount: cost.amount,
+                currency: typeof cost.currency === 'string' ? cost.currency : '',
+              }
+            : null,
+        at: o.at,
+      } satisfies PersistedUsage;
+    }
+    if (Object.keys(entries).length > 0) out[connectionId] = entries;
+  }
+  return out;
+}
+
+function normalizeDoc(raw: Record<string, unknown>): PersistedDoc {
+  const fallback = freshDoc();
+  const connections = Array.isArray(raw.connections)
+    ? (raw.connections as unknown[])
+        .map((c) => {
+          const o = c as Record<string, unknown>;
+          if (typeof o?.id !== 'string' || typeof o?.url !== 'string') return null;
+          return {
+            id: o.id,
+            name: typeof o.name === 'string' ? o.name : o.url,
+            url: o.url,
+            enabled: o.enabled !== false,
+            order: typeof o.order === 'number' ? o.order : 0,
+          } satisfies PersistedConnection;
+        })
+        .filter((c): c is PersistedConnection => c !== null)
+        .sort((a, b) => a.order - b.order)
+    : [];
+  return {
+    version: CURRENT_VERSION,
+    connections,
+    prefs: { ...fallback.prefs, ...((raw.prefs as Partial<DisplayPreferences>) ?? {}) },
+    subagents: normalizeSubagents(raw.subagents),
+    usage: normalizeUsage(raw.usage),
+    recentModels: normalizeRecentModels(raw.recentModels),
+  };
+}
+
+function normalizeRecentModels(raw: unknown): Record<string, PersistedModelPick[]> {
+  const out: Record<string, PersistedModelPick[]> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [connectionId, picks] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(picks)) continue;
+    const entries = picks
+      .map((pick): PersistedModelPick | null => {
+        const o = pick as Record<string, unknown>;
+        if (typeof o?.configId !== 'string' || typeof o?.value !== 'string') return null;
+        return { configId: o.configId, value: o.value } satisfies PersistedModelPick;
+      })
+      .filter((pick): pick is PersistedModelPick => pick !== null);
+    if (entries.length > 0) out[connectionId] = entries;
+  }
+  return out;
+}
+
+export function newConnectionId(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID();
+  }
+  return `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}

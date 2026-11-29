@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mission Control</title>
+    <base href="/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="icon" type="image/x-icon" href="favicon.ico" sizes="48x48" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <!--
+      Content Security Policy: the second line of defence behind sanitising
+      agent markdown, so that hostile markup that got through still cannot run.
+      It is a meta tag because the app is a static site with no server to send
+      a header. Only the non-obvious directives are annotated.
+
+      script-src 'self' - no inline or injected script. This is the directive
+      that matters. It is why the build must not emit inline scripts: Angular's
+      critical-CSS inlining adds an inline onload handler, so it is switched
+      off (optimization.styles.inlineCritical in the production configuration of
+      angular.json).
+
+      style-src 'unsafe-inline' - Angular component styles are <style> elements
+      and Shiki's token colours are inline style attributes. CSS cannot run
+      code, so this is an accepted trade-off.
+
+      img-src data: blob: https: - agent images arrive as embedded data:, and a
+      remote https image loads once the user clicks "Load". The click-to-load
+      placeholder is what stops automatic fetches; the policy only rules out
+      non-https remote images.
+
+      connect-src ws: wss: - connection URLs are chosen by the user at runtime,
+      so origins cannot be listed. The policy therefore does not limit which
+      WebSocket servers injected code could reach. It only keeps that code from
+      running in the first place.
+
+      frame-ancestors is absent because browsers ignore it in a meta tag. A
+      host that wants clickjacking protection has to send it as a header.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="
+    default-src 'self';
+    script-src 'self';
+    style-src 'self' 'unsafe-inline';
+    img-src 'self' data: blob: https:;
+    connect-src 'self' ws: wss:;
+    object-src 'none';
+    base-uri 'self';
+    form-action 'none'
+  "
+    />
+  </head>
+  <body>
+    <app-root></app-root>
+  </body>
+</html>

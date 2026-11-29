@@ -1,0 +1,319 @@
+/**
+ * The session's config options as value pills in the composer's toolbar.
+ * Agents expose model, mode, reasoning effort and anything else as ACP config
+ * options; this renders them by `type`, never by agent name.
+ *
+ * | Option           | Control                                              |
+ * | ---------------- | ---------------------------------------------------- |
+ * | `select`         | a value pill: current name + ⌄, opening a picker      |
+ * | `boolean`        | a toggle pill                                        |
+ * | any other `type` | none; kept in state, never dropped                    |
+ *
+ * A pill shows the current value's name, so the bar reads as the session's
+ * state (Build, Sonnet 4, Medium). Its accessible name is `Option: value` and
+ * its tooltip the option's description. The model pill carries the one
+ * emphasis; Send is the only solid accent. Options appear in the agent's
+ * order; the bar shows the first option of each category, and later options
+ * in an already shown category go to the "⋯" popover, where each entry cycles
+ * to its next value when clicked.
+ *
+ * The picker (`ui/picker.ts`) keeps ACP's `groupId`s as headings, checks the
+ * current value, answers the arrow keys, and grows a filter box when the list
+ * is long — a model list can run to dozens of entries. A model pill's picker
+ * is headed by the connection's recent picks (`recentItems`): the models the
+ * user last chose, newest first, above the agent's own groups.
+ *
+ * **Changing a value** sends `session/set_config_option` and shows a spinner
+ * while it is in flight. The response carries the complete option list and
+ * replaces the model's list (the agent may have adjusted other options, or
+ * even the requested value), exactly as a `config_option_update` notification
+ * does, so agent-driven changes such as leaving plan mode also appear live. An
+ * answer without a list applies the new value locally until the next update;
+ * a failure leaves the displayed value as the agent last reported it, and
+ * the error shows beside the composer's toolbar. Changes are accepted before
+ * the first prompt and while a turn runs; the agent decides when they apply.
+ *
+ * ACP v1's `modes` / `session/set_mode` reaches this bar as a synthesised
+ * `mode` option (see `core/acp/protocol/v1.ts`), so there is one render path.
+ */
+import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import type { ConfigOption } from '../../../core/acp/model/types';
+import type { SessionModel } from '../../../core/state/session.model';
+import { SessionStore } from '../../../core/state/session.store';
+import { Icon } from '../../../ui/icon';
+import { MenuService } from '../../../ui/menu';
+import { PickerGroup, PickerItem, PickerService } from '../../../ui/picker';
+
+interface BarOption {
+  option: ConfigOption;
+  control: 'pill' | 'toggle';
+}
+
+@Component({
+  selector: 'app-config-bar',
+  imports: [Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="config-bar" role="toolbar" aria-label="Session configuration">
+      @for (entry of barOptions(); track entry.option.configId) {
+        @switch (entry.control) {
+          @case ('pill') {
+            <button
+              type="button"
+              class="pill-btn"
+              [class.is-model]="entry.option.category === 'model'"
+              [attr.aria-label]="pillLabel(entry.option)"
+              [title]="entry.option.description ?? entry.option.name"
+              [disabled]="childSession()"
+              (click)="open(entry.option, $event)"
+            >
+              <span class="ellipsis">{{ currentName(entry.option) }}</span>
+              <app-icon name="chevronDown" [size]="12" />
+            </button>
+          }
+          @case ('toggle') {
+            <button
+              type="button"
+              class="toggle"
+              [class.on]="entry.option.currentValue === true"
+              [disabled]="childSession()"
+              (click)="toggle(entry.option)"
+              [title]="entry.option.description ?? entry.option.name"
+              role="switch"
+              [attr.aria-checked]="entry.option.currentValue === true"
+            >
+              {{ entry.option.name }}
+            </button>
+          }
+        }
+      }
+      @if (overflowOptions().length > 0 || barOverflow().length > 0) {
+        <button
+          type="button"
+          class="icon-btn"
+          (click)="openOverflow($event)"
+          aria-label="More options"
+        >
+          <app-icon name="more" [size]="14" />
+        </button>
+      }
+      @if (pending()) {
+        <span class="spinner" aria-label="Applying"></span>
+      }
+    </div>
+  `,
+  styles: `
+    .config-bar {
+      display: flex;
+      align-items: center;
+      gap: var(--pad-sm);
+      flex-wrap: wrap;
+    }
+    .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 3px 9px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      font-size: 12px;
+      color: var(--text-muted);
+      min-width: 0;
+      max-width: 24ch;
+      transition:
+        background 0.12s var(--ease),
+        color 0.12s var(--ease),
+        border-color 0.12s var(--ease);
+    }
+    .pill-btn > span {
+      min-width: 0;
+    }
+    .pill-btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text);
+    }
+    /* Send is the one solid accent; the model is the loudest of the quiet rest. */
+    .pill-btn.is-model {
+      border-color: var(--border-strong);
+      color: var(--text);
+      font-weight: 600;
+    }
+    .toggle {
+      padding: 2px 10px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .toggle.on {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--accent-border);
+    }
+  `,
+})
+export class ConfigBar {
+  readonly model = input.required<SessionModel>();
+
+  private readonly sessionStore = inject(SessionStore);
+  private readonly menu = inject(MenuService);
+  private readonly picker = inject(PickerService);
+
+  readonly pending = this.sessionStore.pendingOption;
+
+  /** A child's configuration is display-only: its controls render disabled. */
+  protected readonly childSession = computed(() => {
+    const open = this.sessionStore.current();
+    if (!open || open.model !== this.model()) return false;
+    return open.connection.subagents.associations().has(open.sessionId);
+  });
+
+  /** The first option of each category; options without a category all stay in the bar. */
+  readonly barOptions = computed<BarOption[]>(() => {
+    const options = this.model().state().config;
+    const seen = new Set<string>();
+    const result: BarOption[] = [];
+    for (const option of options) {
+      if (option.type !== 'select' && option.type !== 'boolean') continue;
+      const category = option.category ?? '';
+      if (category && seen.has(category)) continue; // the rest go to the popover
+      if (category) seen.add(category);
+      result.push({
+        option,
+        control: option.type === 'boolean' ? 'toggle' : 'pill',
+      });
+    }
+    return result;
+  });
+
+  readonly barOverflow = computed<ConfigOption[]>(() => {
+    const inBar = new Set(this.barOptions().map((e) => e.option.configId));
+    return this.model()
+      .state()
+      .config.filter(
+        (option) =>
+          !inBar.has(option.configId) &&
+          (option.type === 'select' || option.type === 'boolean') &&
+          option.category !== null &&
+          option.category !== undefined,
+      );
+  });
+
+  readonly overflowOptions = computed<ConfigOption[]>(() => {
+    const inBar = new Set(this.barOptions().map((e) => e.option.configId));
+    return this.model()
+      .state()
+      .config.filter(
+        (option) =>
+          !inBar.has(option.configId) &&
+          !this.barOverflow().some((o) => o.configId === option.configId) &&
+          (option.type === 'select' || option.type === 'boolean'),
+      );
+  });
+
+  /** The pill's text: the current value's name, or the raw id for a value the agent did not list. */
+  protected currentName(option: ConfigOption): string {
+    const current = this.flatValues(option).find((value) => value.value === option.currentValue);
+    if (current) return current.name;
+    return option.currentValue == null ? option.name : String(option.currentValue);
+  }
+
+  /** The pill's accessible name, so a screen reader hears which option it is. */
+  protected pillLabel(option: ConfigOption): string {
+    return `${option.name}: ${this.currentName(option)}`;
+  }
+
+  /** The option's values as picker groups: ACP's `groupId`s become headings. */
+  private pickerGroups(option: ConfigOption): PickerGroup[] {
+    const options = option.options ?? [];
+    if (options.length === 0) return [];
+    if ('groupId' in options[0]) {
+      const groups = options as { name: string; options: PickerItem[] }[];
+      return groups.map((group) => ({ name: group.name, items: group.options }));
+    }
+    return [{ items: options as PickerItem[] }];
+  }
+
+  /** Opens the value picker under the pill; a child's pills are disabled and never open one. */
+  protected open(option: ConfigOption, event: Event): void {
+    if (this.childSession()) return;
+    const groups = this.pickerGroups(option);
+    const recent = this.recentItems(option);
+    if (recent.length > 0) groups.unshift({ name: 'Recent', items: recent });
+    if (groups.every((group) => group.items.length === 0)) return;
+    this.picker.open(event.currentTarget as HTMLElement, {
+      label: option.name,
+      description: option.description,
+      groups,
+      current: typeof option.currentValue === 'string' ? option.currentValue : null,
+      pick: (value) => void this.sessionStore.setOption(option, value),
+    });
+  }
+
+  /**
+   * The connection's recent picks for this option, as picker rows: the
+   * values the user last chose (`SessionStore.recentModelValues`), still
+   * offered — an unlisted value has no name to show — and the current value
+   * excepted, since its own group already checks it. Model pills only; the
+   * recent list is about models (`docs/decisions/recent-models.md`).
+   */
+  private recentItems(option: ConfigOption): PickerItem[] {
+    if (option.category !== 'model' || option.type !== 'select') return [];
+    const values = this.flatValues(option);
+    const current = typeof option.currentValue === 'string' ? option.currentValue : null;
+    return this.sessionStore
+      .recentModelValues(option.configId)
+      .map((value) => values.find((v) => v.value === value))
+      .filter(
+        (item): item is { value: string; name: string; description?: string | null } =>
+          item != null && item.value !== current,
+      );
+  }
+
+  flatValues(option: ConfigOption): { value: string; name: string; description?: string | null }[] {
+    if (!option.options) return [];
+    const first = option.options[0];
+    if (first && 'groupId' in first) {
+      return (
+        option.options as {
+          options: { value: string; name: string; description?: string | null }[];
+        }[]
+      ).flatMap((group) => group.options);
+    }
+    return option.options as { value: string; name: string; description?: string | null }[];
+  }
+
+  toggle(option: ConfigOption): void {
+    if (option.type === 'boolean') {
+      void this.sessionStore.setOption(option, !option.currentValue);
+    }
+  }
+
+  openOverflow(event: Event): void {
+    const entries = [...this.barOverflow(), ...this.overflowOptions()];
+    const items = entries.map((option): import('../../../ui/menu').MenuItem => ({
+      label: option.name,
+      hint:
+        option.type === 'boolean'
+          ? String(option.currentValue === true)
+          : (this.flatValues(option).find((v) => v.value === option.currentValue)?.name ??
+            String(option.currentValue ?? '')),
+      action: () => this.cycleOption(option),
+    }));
+    this.menu.open(
+      event.target as HTMLElement,
+      items.length > 0 ? items : [{ label: '(no extra options)', disabled: true }],
+    );
+  }
+
+  private cycleOption(option: ConfigOption): void {
+    if (option.type === 'boolean') {
+      this.toggle(option);
+      return;
+    }
+    const values = this.flatValues(option);
+    const current = values.findIndex((v) => v.value === option.currentValue);
+    const next = values[(current + 1) % Math.max(1, values.length)];
+    if (next) void this.sessionStore.setOption(option, next.value);
+  }
+}

@@ -1,0 +1,647 @@
+/**
+ * The message input, with its toolbar (attach, the config bar, send or stop).
+ *
+ * **Sending.** Enter sends and Shift+Enter inserts a newline; with the
+ * `enterToSend` preference off the roles swap. Ctrl/Cmd+Enter sends either
+ * way. The draft text is kept per session in `DraftStore`. A prompt is the draft
+ * as one text block followed by the image blocks, and is cleared as soon as it
+ * is handed to the store; a failed send is shown beside the toolbar. The
+ * placeholder hints at only what the agent offers: `/ for commands` while it
+ * lists any, `paste images` while it accepts them.
+ *
+ * **Slash commands.** While the draft is a lone `/word`, a popover lists the
+ * session's `availableCommands` whose name contains the typed text (first 12).
+ * Arrow keys move, Enter or Tab inserts `/name `, Esc closes. A command is
+ * sent as ordinary prompt text, as ACP specifies.
+ *
+ * **Send, Stop, queued.** While a turn runs, Send becomes Stop (Esc in the
+ * input does the same, after closing the popover). Stop sends `session/cancel`
+ * and the button reads "Stopping…" until the agent reports idle. Whether the
+ * user may send during a turn depends on the agent: on ACP v2 the agent
+ * queues the prompt in order and the message carries a "queued" badge; on v1
+ * the input is disabled while running, with an explanation. For a subagent
+ * child "running" comes from the association, and the input stays disabled.
+ *
+ * **Disabled states** are always explained under the input: no session,
+ * reconnecting, session unavailable or still loading, agent needs
+ * authentication, subagent child, or a v1 agent mid-turn.
+ *
+ * **Images.** Offered only when the agent advertises image prompts; otherwise
+ * the attach button is hidden, paste and drop are ignored, and a hint says
+ * so. Paste, drop and the picker accept PNG, JPEG, GIF and WebP, shown as
+ * removable thumbnails with type and size. Files are base64-encoded unchanged
+ * and sent as is: if the agent or its provider rejects one (too large, say),
+ * the error appears like any other send error. The advertised capability is
+ * agent-level; the UI cannot know whether the current model can see images, so
+ * an agent that accepts them but runs a text-only model answers with an error
+ * or a refusal, shown as it arrives.
+ */
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  ElementRef,
+  inject,
+  input,
+  signal,
+  viewChild,
+} from '@angular/core';
+import type { ContentBlock, ImageBlock } from '../../../core/acp/model/types';
+import type { SessionModel } from '../../../core/state/session.model';
+import { SessionStore } from '../../../core/state/session.store';
+import { DraftStore } from '../drafts';
+import { PersistenceStore } from '../../../core/persistence/local-storage';
+import { Icon } from '../../../ui/icon';
+import { formatBytes } from '../../../ui/format';
+import { ConfigBar } from '../config-bar/config-bar';
+
+const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+
+interface Attachment {
+  id: string;
+  mimeType: string;
+  data: string; // base64, unchanged
+  name: string;
+  size: number;
+}
+
+@Component({
+  selector: 'app-composer',
+  imports: [Icon, ConfigBar],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="composer" [class.disabled]="disabledReason()">
+      @if (attachments().length > 0) {
+        <div class="thumbs">
+          @for (attachment of attachments(); track attachment.id) {
+            <div class="thumb">
+              <img [src]="thumbSrc(attachment)" [alt]="attachment.name" />
+              <button
+                type="button"
+                class="remove"
+                (click)="removeAttachment(attachment.id)"
+                aria-label="Remove attachment"
+              >
+                <app-icon name="x" [size]="10" />
+              </button>
+              <span class="meta"
+                >{{ attachment.mimeType.replace('image/', '') }} ·
+                {{ formatBytes(attachment.size) }}</span
+              >
+            </div>
+          }
+        </div>
+      }
+
+      @if (slashOpen() && filteredCommands().length > 0) {
+        <div class="slash-popover">
+          <div class="slash-list" role="listbox">
+            @for (command of filteredCommands(); track command.name; let i = $index) {
+              <button
+                type="button"
+                role="option"
+                [class.selected]="i === slashSelected()"
+                [attr.aria-selected]="i === slashSelected()"
+                (click)="insertCommand(command.name)"
+                (mousemove)="slashSelected.set(i)"
+              >
+                <span class="mono slash-name">/{{ command.name }}</span>
+                <span class="slash-desc ellipsis grow">{{ command.description }}</span>
+                @if (command.input?.hint) {
+                  <span class="faint">{{ command.input.hint }}</span>
+                }
+              </button>
+            }
+          </div>
+        </div>
+      }
+
+      <div class="input-row">
+        <textarea
+          #textarea
+          class="input area"
+          [placeholder]="placeholder()"
+          rows="1"
+          [value]="draft()"
+          (input)="onInput($any($event.target).value)"
+          (keydown)="onKeyDown($event)"
+          (paste)="onPaste($event)"
+          (drop)="onDrop($event)"
+          (dragover)="$event.preventDefault()"
+          [disabled]="!!disabledReason()"
+          aria-label="Message"
+        ></textarea>
+      </div>
+
+      <div class="toolbar">
+        @if (imagesAllowed()) {
+          <button
+            type="button"
+            class="icon-btn attach"
+            (click)="pickFiles()"
+            aria-label="Attach image"
+            title="Attach image"
+          >
+            <app-icon name="plus" [size]="14" />
+          </button>
+        }
+        <input
+          #fileInput
+          type="file"
+          hidden
+          [accept]="acceptTypes()"
+          multiple
+          (change)="onFilesPicked($any($event.target).files)"
+        />
+        <app-config-bar [model]="model()" />
+        <span class="grow"></span>
+        @if (sendError()) {
+          <span class="badge danger" role="alert">{{ sendError() }}</span>
+        }
+        @if (running()) {
+          <button
+            type="button"
+            class="btn danger stop"
+            (click)="stop()"
+            [disabled]="stopping() || !canStop()"
+            [title]="canStop() ? '' : 'This subagent does not accept cancellation'"
+          >
+            @if (stopping()) {
+              <span class="spinner"></span>
+            }
+            {{ stopping() ? 'Stopping…' : 'Stop' }}
+          </button>
+        } @else {
+          <button type="button" class="btn primary send" (click)="send()" [disabled]="!canSend()">
+            <app-icon name="send" [size]="13" />
+            Send
+          </button>
+        }
+      </div>
+
+      @if (disabledReason()) {
+        <div class="disabled-note">{{ disabledReason() }}</div>
+      } @else if (!imagesAllowed()) {
+        <div class="hint-line faint">This agent does not accept image attachments.</div>
+      }
+    </div>
+  `,
+  styles: `
+    :host {
+      display: block;
+      flex: none;
+      padding: var(--pad-sm) var(--pad-xl) var(--pad-lg);
+      background: var(--bg);
+      position: relative;
+    }
+    /* A soft edge so the transcript visibly continues beneath the composer. */
+    :host::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 100%;
+      height: 16px;
+      background: linear-gradient(to bottom, transparent, var(--bg));
+      pointer-events: none;
+    }
+    .composer {
+      position: relative;
+      max-width: var(--content-width);
+      margin: 0 auto;
+      padding: var(--pad-md) var(--pad-md) var(--pad-sm);
+      display: flex;
+      flex-direction: column;
+      gap: var(--pad-sm);
+      background: var(--bg-raised);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+      transition:
+        border-color 0.15s var(--ease),
+        box-shadow 0.15s var(--ease);
+    }
+    .composer:focus-within {
+      border-color: var(--accent);
+      box-shadow: var(--glow);
+    }
+    .input-row {
+      display: flex;
+      align-items: flex-end;
+      gap: var(--pad-sm);
+      position: relative;
+    }
+    .attach {
+      margin-left: -4px;
+    }
+    .area,
+    .area:focus {
+      resize: none;
+      min-height: 44px;
+      max-height: 40vh;
+      font-family: var(--font-sans);
+      line-height: 1.5;
+      border: none;
+      box-shadow: none;
+      background: transparent;
+      outline: none;
+      padding: 8px 8px 4px;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: var(--pad-md);
+      flex-wrap: nowrap;
+      min-height: 32px;
+      padding: 0 2px;
+    }
+    /* The bar takes the row's slack and shrinks first: its pills wrap inside
+       it before Send gives up its place at the right of the row. */
+    app-config-bar {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .thumbs {
+      display: flex;
+      gap: var(--pad-sm);
+      flex-wrap: wrap;
+    }
+    .thumb {
+      position: relative;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+    .thumb img {
+      display: block;
+      height: 64px;
+      width: auto;
+    }
+    .thumb .remove {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      background: var(--bg-raised);
+      border-radius: 999px;
+      width: 18px;
+      height: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .thumb .meta {
+      display: block;
+      font-size: 10px;
+      color: var(--text-faint);
+      padding: 0 6px;
+      background: var(--bg-inset);
+    }
+    .slash-popover {
+      position: absolute;
+      bottom: 100%;
+      left: 0;
+      right: 0;
+      margin-bottom: 8px;
+      z-index: 20;
+    }
+    .slash-list {
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-md);
+      max-height: 260px;
+      overflow-y: auto;
+      padding: 4px;
+    }
+    .slash-list button {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      text-align: left;
+    }
+    .slash-list button.selected,
+    .slash-list button:hover {
+      background: var(--bg-hover);
+    }
+    .slash-name {
+      color: var(--text);
+      font-weight: 600;
+      flex: none;
+    }
+    .slash-desc {
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+    .stop {
+      padding-inline: 12px;
+    }
+    .send {
+      border-radius: 999px;
+      padding-inline: 14px;
+      font-weight: 600;
+    }
+    .disabled-note,
+    .hint-line {
+      padding: 0 8px 4px;
+    }
+    .disabled-note,
+    .hint-line {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+  `,
+})
+export class Composer {
+  readonly model = input.required<SessionModel>();
+
+  private readonly sessionStore = inject(SessionStore);
+  private readonly drafts = inject(DraftStore);
+  private readonly persistence = inject(PersistenceStore);
+
+  private readonly textarea = viewChild<ElementRef<HTMLTextAreaElement>>('textarea');
+  private readonly fileInput = viewChild<ElementRef<HTMLInputElement>>('fileInput');
+
+  readonly attachments = signal<Attachment[]>([]);
+  readonly slashOpen = signal(false);
+  readonly slashSelected = signal(0);
+  readonly sendError = this.sessionStore.sendError;
+  readonly stopping = computed(() => {
+    const child = this.childOf();
+    if (child?.state?.state === 'idle') return false;
+    return this.sessionStore.stopping();
+  });
+
+  readonly open = this.sessionStore.current;
+
+  /** The subagent association when the open session is somebody's child. */
+  protected readonly childOf = computed(() => {
+    const open = this.open();
+    return open ? open.connection.subagents.associations().get(open.sessionId) : undefined;
+  });
+
+  readonly running = computed(() => {
+    const open = this.open();
+    const activity = this.model().state().activity;
+    if (!open) return activity !== 'idle';
+    const assoc = open.connection.subagents.associations().get(open.sessionId);
+    if (assoc) {
+      return assoc.state ? assoc.state.state !== 'idle' : activity !== 'idle';
+    }
+    return activity !== 'idle';
+  });
+  readonly commands = computed(() => this.model().state().commands);
+
+  readonly imagesAllowed = computed(
+    () => this.open()?.connection.capabilities()?.prompt.image === true,
+  );
+  readonly acceptTypes = computed(() => ACCEPTED_IMAGE_TYPES.join(','));
+
+  /** Why the input is disabled; always shown to the user, never silent. */
+  readonly disabledReason = computed<string | null>(() => {
+    const open = this.open();
+    if (!open) return 'No active session.';
+    if (open.model.phase() === 'disconnected') return 'Reconnecting…';
+    if (open.model.phase() === 'error') return 'Session unavailable.';
+    if (open.model.phase() === 'replaying') return 'Loading session…';
+    if (open.connection.status() === 'auth-required')
+      return 'This agent requires authentication — see the Connections page.';
+    const child = this.childOf();
+    if (child) {
+      return 'This is a subagent session — send instructions through its parent.';
+    }
+    if (this.running() && !this.open()?.connection.capabilities()?.queuedPrompts) {
+      return 'This agent cannot receive a prompt while it is working.';
+    }
+    return null;
+  });
+
+  /** A child can be stopped only if its association says it accepts `session/cancel`. */
+  readonly canStop = computed(() => {
+    const child = this.childOf();
+    return !child || child.cancel;
+  });
+
+  readonly placeholder = computed(() => {
+    // Only the hints the agent earns: no commands or images, no clutter.
+    const parts = ['Message…'];
+    if (this.commands().length > 0) parts.push('/ for commands');
+    if (this.imagesAllowed()) parts.push('paste images');
+    const base = parts.join('  ·  ');
+    return this.persistence.prefs().enterToSend
+      ? base
+      : `${base}  (Enter inserts a line; Ctrl+Enter sends)`;
+  });
+
+  canSend(): boolean {
+    const draft = this.draft();
+    return (draft.trim().length > 0 || this.attachments().length > 0) && !this.disabledReason();
+  }
+
+  draft(): string {
+    const open = this.open();
+    if (!open) return '';
+    return this.drafts.get(open.connection.id, open.sessionId);
+  }
+
+  onInput(value: string): void {
+    const open = this.open();
+    if (!open) return;
+    this.drafts.set(open.connection.id, open.sessionId, value);
+    this.autosize();
+    // The popover is open while the draft is a lone `/word`.
+    const trimmed = value.trimStart();
+    if (trimmed.startsWith('/') && !trimmed.includes(' ')) {
+      this.slashOpen.set(true);
+      this.slashSelected.set(0);
+    } else {
+      this.slashOpen.set(false);
+    }
+  }
+
+  onKeyDown(event: KeyboardEvent): void {
+    if (this.slashOpen()) {
+      const commands = this.filteredCommands();
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        this.slashSelected.update((i) => Math.min(commands.length - 1, i + 1));
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        this.slashSelected.update((i) => Math.max(0, i - 1));
+        return;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        const command = commands[this.slashSelected()];
+        if (command) this.insertCommand(command.name);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        this.slashOpen.set(false);
+        return;
+      }
+    }
+    const enterToSend = this.persistence.prefs().enterToSend;
+    if (event.key === 'Enter') {
+      const plain = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+      if ((enterToSend && plain) || (!enterToSend && (event.ctrlKey || event.metaKey))) {
+        event.preventDefault();
+        this.send();
+        return;
+      }
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      this.send();
+      return;
+    }
+    if (event.key === 'Escape' && this.running()) {
+      event.preventDefault();
+      this.stop();
+    }
+  }
+
+  /** Closes the slash popover, else stops the turn; true when it consumed Esc. */
+  onGlobalEscape(): boolean {
+    if (this.slashOpen()) {
+      this.slashOpen.set(false);
+      return true;
+    }
+    if (this.running()) {
+      this.stop();
+      return true;
+    }
+    return false;
+  }
+
+  filteredCommands(): {
+    name: string;
+    description: string;
+    input?: { hint?: string | null } | null;
+  }[] {
+    const draft = this.draft().trimStart();
+    const query = draft.startsWith('/') ? draft.slice(1).toLowerCase() : '';
+    return this.commands()
+      .filter((c) => c.name.toLowerCase().includes(query))
+      .slice(0, 12);
+  }
+
+  insertCommand(name: string): void {
+    const open = this.open();
+    if (!open) return;
+    this.drafts.set(open.connection.id, open.sessionId, `/${name} `);
+    this.slashOpen.set(false);
+    this.textarea()?.nativeElement.focus();
+  }
+
+  async send(): Promise<void> {
+    if (!this.canSend()) return;
+    const open = this.open();
+    if (!open) return;
+    const draft = this.draft();
+    const content: ContentBlock[] = [];
+    if (draft.trim().length > 0) {
+      // A slash command is ordinary prompt text; ACP has no separate invocation.
+      content.push({ type: 'text', text: draft });
+    }
+    for (const attachment of this.attachments()) {
+      const block: ImageBlock = {
+        type: 'image',
+        data: attachment.data,
+        mimeType: attachment.mimeType,
+      };
+      content.push(block);
+    }
+    if (content.length === 0) return;
+    this.drafts.set(open.connection.id, open.sessionId, '');
+    this.attachments.set([]);
+    this.autosize();
+    await this.sessionStore.prompt(content);
+  }
+
+  stop(): void {
+    this.sessionStore.cancel();
+  }
+
+  // -- attachments --------------------------------------------------------------
+
+  onPaste(event: ClipboardEvent): void {
+    if (!this.imagesAllowed()) return;
+    const files = event.clipboardData?.files;
+    if (files && files.length > 0) {
+      event.preventDefault();
+      this.addFiles(files);
+    }
+  }
+
+  onDrop(event: DragEvent): void {
+    if (!this.imagesAllowed()) return;
+    if (event.dataTransfer?.files?.length) {
+      event.preventDefault();
+      this.addFiles(event.dataTransfer.files);
+    }
+  }
+
+  pickFiles(): void {
+    this.fileInput()?.nativeElement.click();
+  }
+
+  onFilesPicked(files: FileList | null): void {
+    if (files) this.addFiles(files);
+  }
+
+  addFiles(files: FileList | File[]): void {
+    const list = Array.from(files);
+    for (const file of list) {
+      if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) continue;
+      void this.readFile(file).then((attachment) => {
+        if (attachment) this.attachments.update((list) => [...list, attachment]);
+      });
+    }
+  }
+
+  private async readFile(file: File): Promise<Attachment | null> {
+    try {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+      }
+      return {
+        id: `att-${Math.random().toString(36).slice(2, 9)}`,
+        mimeType: file.type,
+        data: btoa(binary),
+        name: file.name,
+        size: file.size,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  removeAttachment(id: string): void {
+    this.attachments.update((list) => list.filter((a) => a.id !== id));
+  }
+
+  thumbSrc(attachment: Attachment): string {
+    return `data:${attachment.mimeType};base64,${attachment.data}`;
+  }
+
+  formatBytes(size: number): string {
+    return formatBytes(size);
+  }
+
+  private autosize(): void {
+    const el = this.textarea()?.nativeElement;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(240, el.scrollHeight)}px`;
+  }
+}

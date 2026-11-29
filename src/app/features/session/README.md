@@ -1,0 +1,42 @@
+# features/session
+
+The main pane when a session is open: what the agent has said and done, and the controls to talk to it. `SessionPage` is the routed component; it hands the open session's model to four children:
+
+```
+header/      where you are, the title, whether the session is busy
+transcript/  the timeline, and requests from the agent answered inline
+plan-panel/  the agent's plan, just above the composer
+composer/    the input, attachments, send / stop, and the config bar
+```
+
+`NewSessionPage` is the transient `/c/:connectionId/d/:cwd/new` route: it creates a session and redirects to its route. `attention.ts` is the hidden-tab signalling, tracked from `SessionPage`: it owns the favicon badge and notifications, and exposes the flag it keeps so `features/shell/title.ts` can prefix the document title.
+
+Everything here reads one `SessionStore.current` (the session this tab shows) and calls back into the store; no component here owns session state. Which route opens what is `app.routes.ts`; the session's address — connection, working directory, session id — is the route, and `core/state/session.store.ts` opens it.
+
+## Subagent children are read-only
+
+A session that appears in `connection.subagents.associations()` is a subagent child: its parent created and owns it, and this UI only observes it. `core/state/subagent-registry.ts` explains how children are known and trusted. The rules every component in this directory applies to a child:
+
+- No prompting, no config changes (`session/prompt`, `session/set_config_option`, `session/set_mode` are not permitted for a child), no rename, no delete. The composer says why and its config controls render disabled.
+- Stop is the one control, and only while the association says the child can `cancel`.
+- Activity comes from the association's reported state, never from the child's own model. No report means "Activity unknown", never idle.
+- The way back is the header's "Open parent session"; the parent's transcript links in with a subagent card.
+
+`SessionStore` enforces the same rules again, so a component that forgets still cannot send.
+
+## Stopping
+
+After the user presses Stop the session shows "Stopping…" in both the header pill and the composer until the agent reports idle. For a child, the association's idle report clears it. Both components derive this from `SessionStore.stopping`.
+
+## Optimistic state
+
+Almost nothing is shown before the agent confirms it. The exceptions:
+
+- A sent message appears at once as a local user entity (dimmed). When the agent queues it behind a running turn it also carries a "queued" badge. The store reconciles it with the agent's own copy of the message; where the agent never echoes one, the local copy stands.
+- A config change shows a pending spinner on the bar while the request is in flight; the displayed value changes only when the agent's answer arrives.
+
+A rename is deliberately not optimistic (see `header/`). A permission answer removes the card at once.
+
+## Drafts and leaving
+
+The composer's draft text is held in memory only, per session (`DraftStore`): a reload loses it. Attachments exist only inside the composer component. Leaving a session with an unsent draft asks for confirmation (`draftGuard`, both in `drafts.ts`).

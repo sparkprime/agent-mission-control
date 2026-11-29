@@ -1,0 +1,64 @@
+# fake-agent
+
+An ACP agent that runs inside the Playwright worker and speaks real WebSocket to the app. Tests control it with plain method calls on `FakeAgentServer` (`agent` in the fixtures).
+
+```
+server.ts       http + ws upgrade on port 0; the URL path picks the profile; the control API
+ws-transport.ts a ws socket as raw text frames
+wire.ts         per socket: raw-frame log, fault and cap application, in-flight tracking
+brain/          the protocol behaviour itself; see its README
+```
+
+The split is deliberate: `brain/` knows ACP and nothing about sockets, tests or faults; the wire and server know sockets and faults and nothing about ACP beyond JSON-RPC framing, `initialize` and `session/prompt`. The brain talks to the app through the app's own `RpcPeer` over a `Wire`, which is the one thing it shares with the app. Every frame is therefore also parsed independently with `JSON.parse` and logged as the wire saw it, so a framing or id-correlation bug in `RpcPeer` shows in the log. It is mitigated, not excluded: `RpcPeer` is not independently checked.
+
+## Profiles
+
+All profiles serve the same seeded session set, so one spec can run against several with identical user-visible assertions.
+
+| Profile      | Wire shape                                                | Exercises              |
+| ------------ | --------------------------------------------------------- | ---------------------- |
+| `v2`         | protocol 2, message ids, `resume` with `replayFrom`       | the modern path        |
+| `v1`         | protocol 1, `session/load`, no message ids, modes         | the v1 adapter         |
+| `v1-minimal` | v1 without `loadSession`, `resume` or prompt capabilities | capability degradation |
+| `no-list`    | v2 with no `session/list`                                 | rejection at connect   |
+
+A `v1` profile answers protocol 1 even to a v2-shaped `initialize`, which is how the app's v1 fallback (a second socket) is reached. The other negotiation branches (an error, an unknown version, a hang) are faults on the first socket of a profile, not more profiles.
+
+State lives per profile in its brain and survives across sockets within a test, as in a server that keeps running: a reload re-attaches and gets a full replay. `reset()` runs before every test and wipes brains (sessions are re-seeded with new random ids), capability patches, faults, the log, violations and `allow` declarations, and closes every socket.
+
+## Faults
+
+Applied to inbound requests in `wire.ts`, per method:
+
+| Fault          | The handler | The app sees                                        |
+| -------------- | ----------- | --------------------------------------------------- |
+| `delay`        | runs        | the answer after `ms`                               |
+| `hang`         | does not    | no answer, ever                                     |
+| `error`        | does not    | the given RPC error                                 |
+| `respond`      | does not    | the given canned result                             |
+| `dropResponse` | runs        | no answer: the side effect happened, the reply lost |
+
+`hang`, `error` and `respond` short-circuit before the brain, so the request has no side effects. `dropResponse` is for the other case: a session that exists but whose `session/new` never returned.
+
+A fault is sticky until `reset()` or its `once` scope, and applies to all sockets of all profiles unless the `Scope` narrows it to a profile or to the `'first'`/`'second'` socket of a profile. `{ socket: 'first' }` with `respond('initialize', ...)` is how the negotiation branches are reached. `dropSockets` closes every live socket now, or the socket on which a given method next arrives (once). `refuseConnections` makes the server refuse upgrades, the "agent is down" case, while test control keeps working.
+
+`push` sends a `session/update` to every socket that opened the session, and `request` sends an agent-initiated request (permission, elicitation) on the socket that opened it. They cover whatever the brain's keyword-driven turns do not. `usageLiveOnly` flags a session to stop recording its usage reports into history — a harness that reports usage live but never replays it, for the browser-side usage cache.
+
+## Log, caps and in-flight tracking
+
+`log.entries()` is every raw frame in and out. `log.count(method, since)` counts frames from the app with that method, optionally since a `log.mark()`; tests use it for "exactly one `session/new`" assertions, guarded by `settled()` in `fixtures.ts`.
+
+A per-method call cap, counted per profile across its sockets, backs those assertions. The default is 25, raised per method with `allow.rpcCap`. A request arriving after more than the cap is answered with an error, so a runaway loop ends instead of eating memory, and an `rpc-cap` violation fails the test at teardown with the method and count.
+
+The wire also tracks the requests in flight on each socket, in both directions. `settled()` reads that, and the `duplicate-request` oracle is decided from it.
+
+## Expected socket closes
+
+The `socket-close` oracle fails a test when the app closes a socket and the test did not expect it. A close is expected when it follows one of:
+
+- a test drop (`dropSockets`) or `reset()`;
+- the first socket of a v1 negotiation retry, which the app disposes (`SocketState.negotiationStale`);
+- a request the test hung with a fault, which the app can only escape by closing;
+- `allow.socketClose()`, for specs that reload, navigate away, or disable or delete a connection in the UI, and for an agent rejected at connect.
+
+Anything else, such as the app dropping its own socket or reconnect churn, violates.

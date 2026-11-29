@@ -1,0 +1,37 @@
+# Icons
+
+The two SVGs in `public/` are the hand-edited sources. Everything else is generated from them.
+
+| File | Role |
+|---|---|
+| `public/favicon.svg` | Source. Heavier strokes, for tab sizes (16-32px). Also used as the SVG tab icon. |
+| `public/favicon-large.svg` | Source. Lighter strokes, for 64px and up. |
+| `public/favicon.ico` | Generated from `favicon.svg` at 16, 32 and 48px (fallback for older browsers). |
+| `public/icon-128.png` | Generated from `favicon-large.svg`. |
+| `public/apple-touch-icon.png` | Generated from `favicon-large.svg` at 180px, with the rounded tile and border removed because iOS applies its own mask. |
+
+## Regenerating
+
+After editing either SVG:
+
+```bash
+npm install --no-save @resvg/resvg-js
+node scripts/icons/build-icons.mjs
+```
+
+`@resvg/resvg-js` is a prebuilt SVG rasteriser (a native binary, no system libraries needed). It is
+deliberately **not** in `package.json`: nothing in the app or its build uses it, and installing it
+with `--no-save` leaves `package.json` and the lockfile untouched. A later plain `npm install` may
+remove it again, which is fine; reinstall it the next time you regenerate.
+
+The script reads the SVGs by filename and relies on the tile and border `<rect>` elements keeping
+their current form (`x="1" y="1" width="62" height="62" rx="14"`) to derive the Apple icon. If you
+restructure the SVGs, check `apple-touch-icon.png` by eye.
+
+## Design notes
+
+- Palette: tile `#08130c`, orbit `#00e050`, planet `#124a2c` / limb `#27904f`, satellite and
+  readout lines `#ffb454`. Green is the orbit and planet, amber is the tracked object and its data.
+- The satellite sits at the centre of the 64x64 grid; the orbit is a circle of radius 40 centred at
+  (3.7, 60.3), so the tangent at the satellite points south-east. The planet is concentric with it.
+- The readout lines (top right) are decorative and are expected to smudge at 16px.

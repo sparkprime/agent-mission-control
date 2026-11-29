@@ -1,0 +1,7 @@
+# support
+
+Test-side helpers that are not page objects and not part of the fake agent.
+
+- `seed.ts` writes the app's persisted document into `localStorage` before the app boots, so specs start from a configured connection instead of driving the connection dialog. The document is typed with a type import of the app's `PersistedDoc`: a persistence schema change fails compilation here. That couples the tests to the schema, deliberately, to keep the dialog out of every spec but the connections one. The seed applies once per browser context (a marker key), so a reload keeps what the app has written since.
+- `config.ts` holds the constants the static server, the config and the oracles agree on: the app origin and the build leg.
+- `coverage.ts` collects the run's Chromium V8 coverage when `AMC_E2E_COVERAGE=1` (`npm run coverage`) and is inert without it: the page fixture instruments every page its context creates and adds each page's entries to a cache under `coverage/` shared across the worker processes, and the teardown generates `coverage/index.html` plus `never-loaded.txt`, the `src/app` TypeScript files no page loaded, split by whether the build's source maps show the build emitted code from them. `coverage-global-setup.ts` (empties the cache) and `coverage-global-teardown.ts` (generates the report) are the Playwright globals wired in `playwright.config.ts`. See the Coverage section of `../README.md` for the honest limits.
