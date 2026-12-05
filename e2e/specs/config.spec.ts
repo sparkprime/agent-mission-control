@@ -60,6 +60,23 @@ test.describe('config and commands', () => {
     await expect(panel.locator('.picker-heading').first()).toHaveText('Recent');
     await expect(panel.locator('.picker-row').first()).toHaveText(/Opus 4/);
     await expect(panel.getByRole('option', { name: 'GPT-5' })).toHaveCount(1);
+    // A rule closes the recents off from the agent's own groups, and nothing
+    // renders but these: the heading, the pick, the rule, then the agent's
+    // Current (Sonnet 4, Opus 4) and Other (GPT-5) groups.
+    const order = await panel
+      .locator('.picker-list')
+      .evaluate((list) =>
+        [...list.children].map((child) =>
+          child.classList.contains('picker-heading')
+            ? 'heading'
+            : child.classList.contains('picker-rule')
+              ? 'rule'
+              : child.classList.contains('picker-row')
+                ? 'row'
+                : 'other',
+        ),
+      );
+    expect(order).toEqual(['heading', 'row', 'rule', 'heading', 'row', 'row', 'heading', 'row']);
     // A recent row picks like any other.
     await panel.locator('.picker-row').first().click();
     await expect(model).toHaveText(/Opus 4/);

@@ -25,7 +25,9 @@ import { Icon } from './icon';
  *
  * A list of more than `FILTER_THRESHOLD` values grows a filter box that
  * narrows it by substring over name, value and description. Grouped lists
- * (ACP `groupId`) keep their groups as headings. The chrome is
+ * (ACP `groupId`) keep their groups as headings, and a group can ask for a
+ * horizontal rule under it (`PickerGroup.rule`) — the model picker separates
+ * its Recent group from the agent's own. The chrome is
  * `.picker-panel &c` in [../../styles.scss](../../styles.scss), like the
  * menu's, because the panel renders in the overlay container outside any
  * component.
@@ -42,6 +44,8 @@ export interface PickerItem {
 export interface PickerGroup {
   name?: string | null;
   items: PickerItem[];
+  /** A horizontal rule under the group, when rendered rows follow it. */
+  rule?: boolean;
 }
 
 /** What `PickerService.open` shows, and what picking a value does. */
@@ -59,13 +63,15 @@ export interface PickerConfig {
 /** Over this many values the panel grows a filter box. */
 const FILTER_THRESHOLD = 7;
 
-/** A rendered row: a group heading, or one value with its pickable index. */
+/** A rendered row: a group heading, a rule, or one value with its pickable index. */
 interface Row {
   key: string;
   heading: string | null;
   item: PickerItem | null;
-  /** Index among the pickable rows; -1 on a heading. */
+  /** Index among the pickable rows; -1 on a heading or a rule. */
   index: number;
+  /** A horizontal rule under a group that asked for one. */
+  rule?: boolean;
 }
 
 function countItems(groups: PickerGroup[]): number {
@@ -161,6 +167,8 @@ export class PickerService {
         @for (row of rows(); track row.key) {
           @if (row.heading) {
             <div class="picker-heading">{{ row.heading }}</div>
+          } @else if (row.rule) {
+            <div class="picker-rule" aria-hidden="true"></div>
           } @else if (row.item) {
             <button
               type="button"
@@ -205,7 +213,7 @@ class PickerPanel implements AfterViewInit {
 
   readonly filterable = computed(() => countItems(this.config().groups) > FILTER_THRESHOLD);
 
-  /** The rows in display order: group headings interleaved with surviving values. */
+  /** The rows in display order: headings and rules interleaved with surviving values. */
   readonly rows = computed<Row[]>(() => {
     const query = this.query().trim().toLowerCase();
     const rows: Row[] = [];
@@ -224,7 +232,18 @@ class PickerPanel implements AfterViewInit {
           index: index++,
         });
       }
+      if (group.rule) {
+        rows.push({
+          key: `r:${group.name ?? ''}:${index}`,
+          heading: null,
+          item: null,
+          index: -1,
+          rule: true,
+        });
+      }
     }
+    // A rule nothing sits under does not separate anything.
+    if (rows.length > 0 && rows[rows.length - 1].rule) rows.pop();
     return rows;
   });
 

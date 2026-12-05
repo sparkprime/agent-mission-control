@@ -535,6 +535,12 @@ kbd {
   text-transform: uppercase;
   letter-spacing: 0.4px;
 }
+.picker-rule {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border);
+  flex: none;
+}
 .picker-row {
   display: flex;
   align-items: center;

@@ -21,7 +21,8 @@
  * current value, answers the arrow keys, and grows a filter box when the list
  * is long — a model list can run to dozens of entries. A model pill's picker
  * is headed by the connection's recent picks (`recentItems`): the models the
- * user last chose, newest first, above the agent's own groups.
+ * user last chose, newest first, above the agent's own groups and separated
+ * from them by a rule.
  *
  * **Changing a value** sends `session/set_config_option` and shows a spinner
  * while it is in flight. The response carries the complete option list and
@@ -239,7 +240,7 @@ export class ConfigBar {
     if (this.childSession()) return;
     const groups = this.pickerGroups(option);
     const recent = this.recentItems(option);
-    if (recent.length > 0) groups.unshift({ name: 'Recent', items: recent });
+    if (recent.length > 0) groups.unshift({ name: 'Recent', items: recent, rule: true });
     if (groups.every((group) => group.items.length === 0)) return;
     this.picker.open(event.currentTarget as HTMLElement, {
       label: option.name,
