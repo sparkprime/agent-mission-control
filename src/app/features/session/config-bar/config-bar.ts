@@ -133,11 +133,14 @@ interface BarOption {
       background: var(--bg-hover);
       color: var(--text);
     }
-    /* Send is the one solid accent; the model is the loudest of the quiet rest. */
+    /* Send is the one solid accent; the model is the loudest of the quiet rest.
+       Model names also run long ("OpenRouter / …"), so the pill gets half
+       again the width budget of the others before it truncates. */
     .pill-btn.is-model {
       border-color: var(--border-strong);
       color: var(--text);
       font-weight: 600;
+      max-width: 36ch;
     }
     .toggle {
       padding: 2px 10px;

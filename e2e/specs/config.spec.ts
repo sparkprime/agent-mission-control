@@ -1,5 +1,5 @@
 import { test, expect, settled } from '../fixtures';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { seed } from '../support/seed';
 import type { FakeAgentServer } from '../fake-agent/server';
 import type { Profile } from '../fake-agent/wire';
@@ -81,6 +81,16 @@ test.describe('config and commands', () => {
     await panel.locator('.picker-row').first().click();
     await expect(model).toHaveText(/Opus 4/);
     await settled(page, agent);
+  });
+
+  test('the model pill gets half again the width budget of the others', async ({ page }) => {
+    // A pill truncates at its width budget, and model names run long
+    // ("OpenRouter / …"), so the model pill's budget must outgrow the rest.
+    const maxWidth = (locator: Locator) =>
+      locator.evaluate((el) => parseFloat(getComputedStyle(el).maxWidth));
+    const model = await maxWidth(picker(page).pill(/^Model:/));
+    const effort = await maxWidth(picker(page).pill(/^Effort:/));
+    expect(model / effort).toBeCloseTo(1.5, 1);
   });
 
   test('a model picked once is the default for new sessions on that connection', async ({
