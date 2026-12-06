@@ -538,6 +538,11 @@ class RailProject {
                     <span class="ellipsis grow" [title]="runtime.errorText() ?? ''">{{
                       runtime.errorText() ?? 'Connection failed'
                     }}</span>
+                    @if (runtime.certificateTrustLink(); as link) {
+                      <a class="btn small" [href]="link" target="_blank" rel="noopener noreferrer">
+                        Open the server's page
+                      </a>
+                    }
                     <button type="button" class="btn small" (click)="runtime.reconnect()">
                       Reconnect
                     </button>

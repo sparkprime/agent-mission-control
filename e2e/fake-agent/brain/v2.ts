@@ -39,7 +39,21 @@ export class FakeAgentV2 extends FakeAgentWithSubagents {
       protocolVersion: 2,
       info: { name: 'mock-agent', title: 'opencode', version: '1.4.2' },
       capabilities: { session: sessionCaps },
-      authMethods: [{ id: 'login', type: 'agent', name: 'Mock login' }],
+      // The spec allows one or more auth methods; two exercise the count in
+      // the UI. The terminal one imitates opencode's `auth login`: a client
+      // that knows the agent's executable runs it with these args in an
+      // interactive terminal — a browser knows neither, so it can only show
+      // them.
+      authMethods: [
+        { id: 'login', type: 'agent', name: 'Mock login' },
+        {
+          id: 'terminal-login',
+          type: 'terminal',
+          name: 'Mock terminal login',
+          description: 'Log in from a terminal',
+          args: ['auth', 'login'],
+        },
+      ],
     };
   }
 

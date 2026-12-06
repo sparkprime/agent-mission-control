@@ -29,10 +29,12 @@
       placeholder is what stops automatic fetches; the policy only rules out
       non-https remote images.
 
-      connect-src ws: wss: - connection URLs are chosen by the user at runtime,
-      so origins cannot be listed. The policy therefore does not limit which
-      WebSocket servers injected code could reach. It only keeps that code from
-      running in the first place.
+      connect-src ws: wss: http: https: - connection URLs are chosen by the
+      user at runtime, so origins cannot be listed. ws:/wss: cover the agent
+      sockets; http:/https: cover the acp-demux ticket exchange, whose URL
+      is derived from the same chosen connection URL. The policy therefore
+      does not limit which agent servers injected code could reach. It only
+      keeps that code from running in the first place.
 
       frame-ancestors is absent because browsers ignore it in a meta tag. A
       host that wants clickjacking protection has to send it as a header.
@@ -44,7 +46,7 @@
     script-src 'self';
     style-src 'self' 'unsafe-inline';
     img-src 'self' data: blob: https:;
-    connect-src 'self' ws: wss:;
+    connect-src 'self' ws: wss: http: https:;
     object-src 'none';
     base-uri 'self';
     form-action 'none'

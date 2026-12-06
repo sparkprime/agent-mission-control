@@ -50,6 +50,19 @@ test.describe('connections', () => {
     await expect(card.matrixRow('session/list')).toContainText('yes');
     await expect(card.matrixRow('session/set_title')).toContainText('yes');
     await expect(card.matrixRow('image prompts')).toContainText('yes');
+    // The advertised authentication methods sit at the bottom of the result,
+    // labelled as what they are, one row per method: the spec allows several,
+    // and the fake advertises an agent method and a terminal one. They are
+    // not in the summary row next to the version.
+    await expect(card.summary).not.toContainText('Mock');
+    const auth = card.authMethods;
+    await expect(auth).toContainText('Advertised authentication methods');
+    await expect(auth).toContainText('Mock login');
+    await expect(auth).toContainText('Mock terminal login');
+    await expect(auth).toContainText('agent');
+    await expect(auth).toContainText('terminal');
+    // The terminal method's args are the command to run on the agent's host.
+    await expect(auth).toContainText('auth login');
     await settled(page, agent);
     // The test connection's socket closes when the test finishes.
     allow.socketClose();
@@ -121,14 +134,23 @@ test.describe('connections', () => {
     await expect(hints).toContainText('ws://localhost:4099');
     // The single-user-machine caveat travels with the recipes.
     await expect(hints).toContainText('single-user machine');
+    // The recipes are the standard backend's: acp-demux hides them.
+    await connections.dialog.backendSelect.selectOption('acp-demux');
+    await expect(hints).toBeHidden();
+    await connections.dialog.backendSelect.selectOption('standard');
+    await expect(hints).toBeVisible();
   });
 
-  test('the recipes do not clutter the edit dialog', async ({ page, agent }) => {
+  test('the recipes follow the backend in the edit dialog too', async ({ page, agent }) => {
     await seed(page, agent);
     const connections = new ConnectionsPage(page);
     await page.goto('/connections');
     await connections.card('fake-v2').editButton.click();
     await expect(connections.dialog.root).toContainText('Edit connection');
+    // Add and edit show the same panel: the recipes are there for the standard
+    // backend — a connection being switched to it may want them.
+    await expect(connections.dialog.setupHints).toBeVisible();
+    await connections.dialog.backendSelect.selectOption('acp-demux');
     await expect(connections.dialog.setupHints).toBeHidden();
   });
 
@@ -206,5 +228,97 @@ test.describe('connections', () => {
     await expect(connections.card('primary').statusBadge).toHaveText(/ready/);
     await expect(connections.card('legacy').statusBadge).toHaveText(/ready/);
     await settled(page, agent);
+  });
+
+  test('the backend select reveals the acp-demux section; the trust link is a wss thing', async ({
+    page,
+  }) => {
+    const connections = new ConnectionsPage(page);
+    await page.goto('/connections');
+    await connections.addButton.click();
+    // Standard is the default and shows no credentials.
+    await expect(connections.dialog.backendSelect).toHaveValue('standard');
+    await expect(connections.dialog.backendHint).toHaveText(
+      'Standard covers every plain ACP WebSocket endpoint.',
+    );
+    await expect(connections.dialog.usernameField).toBeHidden();
+    await expect(connections.dialog.passwordField).toBeHidden();
+    await connections.dialog.backendSelect.selectOption('acp-demux');
+    await expect(connections.dialog.usernameField).toBeVisible();
+    await expect(connections.dialog.passwordField).toBeVisible();
+    // The hint states the selected backend only.
+    await expect(connections.dialog.backendHint).toHaveText(
+      'acp-demux serves one agent behind any number of sockets, and can require a username/password.',
+    );
+    // The trust link: not for a plain ws:// URL...
+    await connections.dialog.urlField.fill('ws://127.0.0.1:4097/acp');
+    await expect(connections.dialog.trustLink).toBeHidden();
+    // ...and for a wss:// one it opens the server's own page.
+    await connections.dialog.urlField.fill('wss://127.0.0.1:4097/acp');
+    await expect(connections.dialog.trustLink).toHaveAttribute(
+      'href',
+      'https://127.0.0.1:4097/acp',
+    );
+    // Switching back to Standard hides the section again.
+    await connections.dialog.backendSelect.selectOption('standard');
+    await expect(connections.dialog.passwordField).toBeHidden();
+    await expect(connections.dialog.trustLink).toBeHidden();
+    await expect(connections.dialog.backendHint).toHaveText(
+      'Standard covers every plain ACP WebSocket endpoint.',
+    );
+  });
+
+  test('an acp-demux connection saves, and the password lives where the consent puts it', async ({
+    page,
+  }) => {
+    const connections = new ConnectionsPage(page);
+    await page.goto('/connections');
+    await connections.addButton.click();
+    await connections.dialog.fill('keyed agent', 'ws://127.0.0.1:4097/acp');
+    await connections.dialog.backendSelect.selectOption('acp-demux');
+    await connections.dialog.usernameField.fill('ada');
+    await connections.dialog.passwordField.fill('sekret');
+    // Without the consent the password stays out of the shared document: this
+    // tab keeps it in its session store.
+    await connections.dialog.rememberPasswordCheckbox.uncheck();
+    await connections.dialog.save.click();
+    await expect(connections.dialog.root).toBeHidden();
+
+    const stored = async (): Promise<{
+      connections: Array<{
+        id: string;
+        name: string;
+        backend?: string;
+        username?: string;
+        key?: string;
+      }>;
+    }> => page.evaluate(() => JSON.parse(localStorage.getItem('agent-mission-control:v1') ?? '{}'));
+    const sessionKeys = async (): Promise<Record<string, string>> =>
+      page.evaluate(() =>
+        JSON.parse(sessionStorage.getItem('agent-mission-control:keys:v1') ?? '{}'),
+      );
+
+    const saved = (await stored()).connections.find((c) => c.name === 'keyed agent');
+    expect(saved?.backend).toBe('acp-demux');
+    expect(saved?.username).toBe('ada');
+    expect(saved?.key).toBe('');
+    expect(await sessionKeys()).toMatchObject({ [saved!.id]: 'sekret' });
+
+    // The edit dialog prefills what this tab knows, and the checkbox reflects
+    // where the password lives.
+    await connections.card('keyed agent').editButton.click();
+    await expect(connections.dialog.backendSelect).toHaveValue('acp-demux');
+    await expect(connections.dialog.usernameField).toHaveValue('ada');
+    await expect(connections.dialog.passwordField).toHaveValue('sekret');
+    await expect(connections.dialog.rememberPasswordCheckbox).not.toBeChecked();
+
+    // With the consent the password moves into the shared document and leaves
+    // the session store.
+    await connections.dialog.rememberPasswordCheckbox.check();
+    await connections.dialog.save.click();
+    await expect(connections.dialog.root).toBeHidden();
+    const remembered = (await stored()).connections.find((c) => c.name === 'keyed agent');
+    expect(remembered?.key).toBe('sekret');
+    expect(await sessionKeys()).toEqual({});
   });
 });

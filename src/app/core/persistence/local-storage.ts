@@ -2,7 +2,12 @@
  * The browser-wide state: one JSON document under a single `localStorage`
  * key, shared by every tab of this origin.
  *
- * - connections: id, name, URL, enabled flag and order;
+ * - connections: id, name, URL, enabled flag and order, the backend type
+ *   (standard or acp-demux), and the acp-demux credentials: the
+ *   username, plus the key (the dialog's password) when the *remember the
+ *   password* consent put it in this shared document
+ *   (docs/decisions/key-storage.md); without the consent the key lives in
+ *   this tab's sessionStorage (session-keys.ts) instead,
  * - display preferences;
  * - the subagent cache (`PersistedSubagent`) and the usage cache
  *   (`PersistedUsage`) — the two exceptions to "the agent re-provides
@@ -53,12 +58,32 @@
 import { computed, Injectable, signal, type Signal } from '@angular/core';
 import type { Cost } from '../acp/model/types';
 
+/**
+ * What stands behind the connection URL: a plain ACP WebSocket endpoint
+ * (websocketd and friends), or an [acp-demux](https://github.com/sparkprime/acp-demux)
+ * server, which can require a key and exchanges it for a one-time ticket
+ * (`core/acp/transport/acp-demux-transport.ts`). Tickets are not
+ * standard ACP, so the type is explicit in the dialog rather than guessed.
+ */
+export type BackendType = 'standard' | 'acp-demux';
+
 export interface PersistedConnection {
   id: string;
   name: string;
   url: string;
   enabled: boolean;
   order: number;
+  backend: BackendType;
+  /** HTTP Basic username for the acp-demux ticket request; '' when none. */
+  username: string;
+  /**
+   * The acp-demux key (the dialog's password), when the *remember the
+   * password* consent put it here. A key typed without the consent lives in
+   * this tab's `sessionStorage` only (`session-keys.ts`);
+   * either way `ConnectionService.effectiveCredentials` is where the two
+   * stores meet.
+   */
+  key: string;
 }
 
 export interface DisplayPreferences {
@@ -143,7 +168,7 @@ export interface PersistedDoc {
 }
 
 const STORAGE_KEY = 'agent-mission-control:v1';
-const CURRENT_VERSION = 5;
+const CURRENT_VERSION = 6;
 
 function defaultPreferences(): DisplayPreferences {
   return {
@@ -182,6 +207,9 @@ const migrations: Record<number, (doc: Record<string, unknown>) => Record<string
   // v4 → v5: the document gains the recent-models list. `normalizeDoc` fills
   // it in.
   4: (doc) => ({ ...doc, version: 5 }),
+  // v5 → v6: connections gain the acp-demux backend fields.
+  // `normalizeDoc` fills them in.
+  5: (doc) => ({ ...doc, version: 6 }),
 };
 
 /** What a `mutate` returns from its function when the change cannot apply. */
@@ -361,6 +389,9 @@ function normalizeDoc(raw: Record<string, unknown>): PersistedDoc {
             url: o.url,
             enabled: o.enabled !== false,
             order: typeof o.order === 'number' ? o.order : 0,
+            backend: o.backend === 'acp-demux' ? 'acp-demux' : 'standard',
+            username: typeof o.username === 'string' ? o.username : '',
+            key: typeof o.key === 'string' ? o.key : '',
           } satisfies PersistedConnection;
         })
         .filter((c): c is PersistedConnection => c !== null)

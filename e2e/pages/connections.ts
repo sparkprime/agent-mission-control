@@ -10,15 +10,13 @@ export class ConnectionDialog {
   }
 
   get nameField(): Locator {
-    return this.root.getByLabel('Name');
+    // By role, exact: the Backend select's label swallows its hint, whose
+    // "username/password" would substring-match "Name" (and "Username").
+    return this.root.getByRole('textbox', { name: 'Name', exact: true });
   }
 
   get urlField(): Locator {
     return this.root.getByLabel('URL');
-  }
-
-  get enabledCheckbox(): Locator {
-    return this.root.getByRole('checkbox', { name: 'Enabled' });
   }
 
   get save(): Locator {
@@ -39,6 +37,35 @@ export class ConnectionDialog {
 
   get setupHints(): Locator {
     return this.root.locator('.setup-hints');
+  }
+
+  get backendSelect(): Locator {
+    return this.root.getByLabel('Backend');
+  }
+
+  get backendHint(): Locator {
+    // The only select in the dialog is the Backend one; its hint follows it.
+    return this.root.locator('select ~ .hint');
+  }
+
+  get usernameField(): Locator {
+    // By role, anchored: the Backend select's label swallows its hint, whose
+    // "username/password" would substring-match "Username".
+    return this.root.getByRole('textbox', { name: /^Username/ });
+  }
+
+  get passwordField(): Locator {
+    // Exact: the remember-checkbox label and the Backend hint say "password" too.
+    return this.root.getByLabel('Password', { exact: true });
+  }
+
+  get rememberPasswordCheckbox(): Locator {
+    return this.root.getByRole('checkbox', { name: /Remember the password/ });
+  }
+
+  /** The "open the server's page" link (wss:// URLs, acp-demux backend). */
+  get trustLink(): Locator {
+    return this.root.getByRole('link', { name: /Open the server's page/ });
   }
 
   async fill(name: string, url: string): Promise<void> {
@@ -83,6 +110,15 @@ export class ConnectionCard {
 
   matrixRow(label: string): Locator {
     return this.root.getByRole('row').filter({ hasText: label });
+  }
+
+  get summary(): Locator {
+    return this.root.locator('.summary');
+  }
+
+  /** The labelled authentication-methods block at the bottom of a Test result. */
+  get authMethods(): Locator {
+    return this.root.locator('.auth-methods');
   }
 
   get protocolBadge(): Locator {

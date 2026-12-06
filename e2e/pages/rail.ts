@@ -51,6 +51,11 @@ export class RailConnection {
     return this.errorPane.getByRole('button', { name: 'Reconnect' });
   }
 
+  /** The "open the server's page" link, offered when a failure may be an unaccepted certificate. */
+  get trustLink(): Locator {
+    return this.errorPane.getByRole('link', { name: /Open the server's page/ });
+  }
+
   get enableButton(): Locator {
     return this.section.getByRole('button', { name: 'Enable' });
   }

@@ -25,6 +25,7 @@ The protocol behaviour of the fake agent: what an ACP agent says and does, with 
 | Tool calls        | `tool_call` then updates; diffs as old and new text        | `tool_call_update` throughout; diffs as git patches        |
 | Terminal output   | plain text in the tool call                                | `terminal_update` and base64 `terminal_output_chunk`       |
 | Modes             | `modes` and `session/set_mode`                             | a `mode` config option                                     |
+| Authentication    | none advertised                                            | `authMethods`: an agent method and a terminal one         |
 | Slash commands    | none                                                       | `availableCommands` on open                                |
 
 ## Imitating real harnesses

@@ -4,13 +4,11 @@ import type { ConnectionRuntime } from '../../core/state/connection-runtime';
 import { A11yModule } from '@angular/cdk/a11y';
 import { Icon } from '../../ui/icon';
 import { MenuService } from '../../ui/menu';
-import {
-  isInsecureNonLoopback,
-  isValidConnectionUrl,
-  openWebSocketTransport,
-} from '../../core/acp/transport/ws-transport';
+import { isInsecureNonLoopback, isValidConnectionUrl } from '../../core/acp/transport/ws-transport';
+import { certificateTrustUrl, transportOpener } from '../../core/acp/transport/acp-demux-transport';
 import { negotiate } from '../../core/acp/protocol/negotiate';
-import type { AgentCapabilities } from '../../core/acp/model/types';
+import type { AgentCapabilities, AuthMethod } from '../../core/acp/model/types';
+import type { BackendType } from '../../core/persistence/local-storage';
 
 interface TestResult {
   ok: boolean;
@@ -18,8 +16,34 @@ interface TestResult {
   agentName?: string;
   agentVersion?: string;
   protocolVersion?: number;
-  authMethods?: string[];
+  /** The login methods the agent advertised at `initialize`; the spec allows several. */
+  authMethods: AuthMethod[];
   capabilities?: AgentCapabilities;
+}
+
+/**
+ * What the connections dialog edits: one connection config, plus where the
+ * acp-demux key of that config lives. A key saved with the *remember the
+ * key* consent goes into the shared document; without it, this tab keeps the
+ * key in its session storage and a new tab starts without it
+ * (`docs/decisions/key-storage.md`).
+ */
+interface ConnectionDraft {
+  id: string;
+  name: string;
+  url: string;
+  /**
+   * Carried, not edited: the dialog has no enabled switch — enable/disable is
+   * the rail's and the card's menu, where it acts on a connection that
+   * already exists. A new connection starts enabled; an edit preserves.
+   */
+  enabled: boolean;
+  order: number;
+  backend: BackendType;
+  username: string;
+  key: string;
+  /** The consent that stores the key in the shared document. */
+  rememberKey: boolean;
 }
 
 /**
@@ -44,9 +68,6 @@ interface TestResult {
           @if (result().agentVersion) {
             <span class="muted">{{ result().agentVersion }}</span>
           }
-          @for (method of result().authMethods ?? []; track $index) {
-            <span class="chip">{{ method }}</span>
-          }
         </div>
         <table>
           <tbody>
@@ -64,6 +85,25 @@ interface TestResult {
             }
           </tbody>
         </table>
+        @if (result().authMethods.length > 0) {
+          <div class="auth-methods">
+            <span class="auth-title">Advertised authentication methods</span>
+            <ul>
+              @for (method of result().authMethods; track method.id) {
+                <li>
+                  <strong>{{ method.name }}</strong>
+                  <span class="badge muted">{{ method.type }}</span>
+                  @if (method.description; as description) {
+                    <span class="muted">{{ description }}</span>
+                  }
+                  @if (method.command; as command) {
+                    <code>{{ command.command }} {{ command.args?.join(' ') }}</code>
+                  }
+                </li>
+              }
+            </ul>
+          </div>
+        }
       }
     </div>
   `,
@@ -101,6 +141,44 @@ interface TestResult {
       gap: 6px;
       color: var(--danger);
       font-size: 12.5px;
+    }
+    /* The spec allows several methods, so these are labelled rows below the
+       matrix, not a summary chip. Information only: the agent authenticates
+       itself, so there is nothing to act on here. */
+    .auth-methods {
+      margin-top: var(--pad-md);
+      max-width: 560px;
+      display: flex;
+      flex-direction: column;
+      gap: var(--pad-sm);
+    }
+    .auth-title {
+      font-weight: 600;
+      color: var(--text);
+      font-size: 12.5px;
+    }
+    .auth-methods ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: var(--pad-sm);
+    }
+    .auth-methods li {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: var(--pad-sm);
+      font-size: 12.5px;
+    }
+    .auth-methods code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: var(--bg-sunk);
+      padding: 1px 5px;
+      border-radius: var(--radius-sm);
+      overflow-wrap: break-word;
     }
   `,
 })
@@ -237,15 +315,71 @@ class CapabilityMatrix {
                 </span>
               }
             </label>
-            <label class="row">
-              <input
-                type="checkbox"
-                [checked]="draft.enabled"
-                (change)="patchDraft({ enabled: $any($event.target).checked })"
-              />
-              <span>Enabled</span>
+            <label class="field">
+              <span class="label-text">Backend</span>
+              <select class="input" (change)="patchDraft({ backend: $any($event.target).value })">
+                <option value="standard" [selected]="draft.backend === 'standard'">
+                  Standard ACP WebSocket
+                </option>
+                <option value="acp-demux" [selected]="draft.backend === 'acp-demux'">
+                  acp-demux
+                </option>
+              </select>
+              @if (draft.backend === 'standard') {
+                <span class="hint"> Standard covers every plain ACP WebSocket endpoint. </span>
+              }
+              @if (draft.backend === 'acp-demux') {
+                <span class="hint">
+                  acp-demux serves one agent behind any number of sockets, and can require a
+                  username/password.
+                </span>
+              }
             </label>
-            @if (!draft.id) {
+            @if (draft.backend === 'acp-demux') {
+              <label class="field">
+                <span class="label-text">Username</span>
+                <input
+                  class="input"
+                  autocomplete="off"
+                  [value]="draft.username"
+                  (input)="patchDraft({ username: $any($event.target).value })"
+                  placeholder="optional"
+                />
+                <span class="hint">Both fields are optional.</span>
+              </label>
+              <label class="field">
+                <span class="label-text">Password</span>
+                <input
+                  class="input"
+                  type="password"
+                  autocomplete="off"
+                  [value]="draft.key"
+                  (input)="patchDraft({ key: $any($event.target).value })"
+                  placeholder="optional"
+                />
+              </label>
+              <label class="row">
+                <input
+                  type="checkbox"
+                  [checked]="draft.rememberKey"
+                  (change)="patchDraft({ rememberKey: $any($event.target).checked })"
+                />
+                <span>Remember the password in this browser</span>
+              </label>
+              @if (trustLink(); as link) {
+                <div class="trust-row">
+                  <span class="hint">
+                    If the server's certificate is self-signed, it has to be accepted once in the
+                    browser: open its page, accept the warning, then connect.
+                  </span>
+                  <a class="btn small" [href]="link" target="_blank" rel="noopener noreferrer">
+                    Open the server's page
+                  </a>
+                </div>
+              }
+            }
+
+            @if (draft.backend === 'standard') {
               <div class="setup-hints">
                 <span class="setup-title">Getting a ws:// URL</span>
                 <p>
@@ -465,6 +599,19 @@ class CapabilityMatrix {
       flex: none;
       margin-top: 2px;
     }
+    .trust-row {
+      display: flex;
+      align-items: center;
+      gap: var(--pad-md);
+      border-top: 1px solid var(--border);
+      margin-top: var(--pad-lg);
+      padding-top: var(--pad-md);
+      margin-bottom: var(--pad-lg);
+    }
+    .trust-row .hint {
+      flex: 1;
+      margin: 0;
+    }
   `,
 })
 export class ConnectionsPage {
@@ -472,20 +619,24 @@ export class ConnectionsPage {
   private readonly menuService = inject(MenuService);
 
   readonly runtimes = this.connections.runtimes;
-  readonly editing = signal<{
-    id: string;
-    name: string;
-    url: string;
-    enabled: boolean;
-    order: number;
-  } | null>(null);
+  readonly editing = signal<ConnectionDraft | null>(null);
   /** A save that found the connection removed in another tab. */
   readonly saveConflict = signal(false);
   readonly testResults = signal<Record<string, TestResult>>({});
   readonly testing = signal<string | null>(null);
 
-  newConnectionDraft(): { id: string; name: string; url: string; enabled: boolean; order: number } {
-    return { id: '', name: '', url: '', enabled: true, order: this.runtimes().length };
+  newConnectionDraft(): ConnectionDraft {
+    return {
+      id: '',
+      name: '',
+      url: '',
+      enabled: true,
+      order: this.runtimes().length,
+      backend: 'standard',
+      username: '',
+      key: '',
+      rememberKey: false,
+    };
   }
 
   newConnection(): void {
@@ -495,11 +646,26 @@ export class ConnectionsPage {
 
   editConnection(runtime: ConnectionRuntime): void {
     this.saveConflict.set(false);
-    this.editing.set({ ...runtime.config });
+    // The key field shows the key this tab knows (remembered in the shared
+    // document, or kept in this tab's session storage), and the checkbox
+    // reflects where it lives.
+    const config = runtime.config;
+    this.editing.set({
+      ...config,
+      key: this.connections.effectiveCredentials(config)?.key ?? '',
+      rememberKey: !!config.key,
+    });
   }
 
-  patchDraft(patch: Partial<{ name: string; url: string; enabled: boolean }>): void {
+  patchDraft(patch: Partial<ConnectionDraft>): void {
     this.editing.update((draft) => (draft ? { ...draft, ...patch } : draft));
+  }
+
+  /** The `open the server's page` link: the server's own page, for wss:// URLs on the acp-demux backend. */
+  trustLink(): string | null {
+    const draft = this.editing();
+    if (!draft || draft.backend !== 'acp-demux') return null;
+    return certificateTrustUrl(draft.url);
   }
 
   isValidUrl(url: string): boolean {
@@ -548,25 +714,16 @@ export class ConnectionsPage {
     }
   }
 
-  save(draft: { id: string; name: string; url: string; enabled: boolean; order: number }): void {
+  save(draft: ConnectionDraft): void {
     if (!isValidConnectionUrl(draft.url)) return;
-    const url = draft.url.trim();
-    if (draft.id) {
-      const saved = this.connections.updateConnection({
-        id: draft.id,
-        name: draft.name.trim() || url,
-        url,
-        enabled: draft.enabled,
-        order: draft.order,
-      });
-      if (!saved) {
-        // Removed in another tab since the dialog read it: there is nothing
-        // here to edit, and the message says how to start again.
-        this.saveConflict.set(true);
-        return;
-      }
-    } else {
-      this.connections.addConnection({ name: draft.name, url });
+    // One write of every field, key routing included; a false means the
+    // connection was removed in another tab since the dialog read it.
+    const saved = this.connections.saveConnection(draft);
+    if (!saved) {
+      // Removed in another tab since the dialog read it: there is nothing
+      // here to edit, and the message says how to start again.
+      this.saveConflict.set(true);
+      return;
     }
     this.editing.set(null);
   }
@@ -616,16 +773,21 @@ export class ConnectionsPage {
   async test(runtime: ConnectionRuntime): Promise<void> {
     this.testing.set(runtime.id);
     try {
-      const { adapter } = await negotiate(() => openWebSocketTransport(runtime.config.url));
+      // The same transport path the runtime connects on: a ticketed socket
+      // when the connection has acp-demux credentials, a plain one
+      // otherwise.
+      const opener = transportOpener(
+        runtime.config.url,
+        this.connections.effectiveCredentials(runtime.config),
+      );
+      const { adapter } = await negotiate(opener);
       const caps = adapter.capabilities;
       const result: TestResult = {
         ok: true,
         agentName: caps.agent.title ?? caps.agent.name,
         agentVersion: caps.agent.version,
         protocolVersion: caps.protocolVersion,
-        authMethods: caps.authMethods.map(
-          (m) => `${m.name}${m.type === 'terminal' ? ' (terminal)' : ''}`,
-        ),
+        authMethods: caps.authMethods,
         capabilities: caps,
       };
       adapter.dispose();
@@ -633,7 +795,11 @@ export class ConnectionsPage {
     } catch (err) {
       this.testResults.update((r) => ({
         ...r,
-        [runtime.id]: { ok: false, error: err instanceof Error ? err.message : String(err) },
+        [runtime.id]: {
+          ok: false,
+          authMethods: [],
+          error: err instanceof Error ? err.message : String(err),
+        },
       }));
     } finally {
       // Tests on different cards can overlap; clear only this one's pending row.

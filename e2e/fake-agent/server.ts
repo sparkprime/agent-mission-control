@@ -1,4 +1,7 @@
 import http from 'node:http';
+import { randomUUID } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { CapabilityPatch, FakeAgent } from './brain/agent';
 import { FakeAgentV1 } from './brain/v1';
@@ -16,6 +19,7 @@ import {
   type AgentOracleKind,
 } from './wire';
 import { rawToText, wsRawTransport } from './ws-transport';
+import { TICKET_SUBPROTOCOL } from '../../src/app/core/acp/transport/acp-demux-transport';
 
 /**
  * The fake agent server: one `http.Server` + `ws` upgrade on port 0 inside the
@@ -56,37 +60,223 @@ export interface AgentLogApi {
   mark(): Marker;
 }
 
+/**
+ * The acp-demux ticket exchange, mirroring the real server's rules: a
+ * `POST <profile-path>/ticket` with the key as HTTP Basic buys a single-use,
+ * 15-second ticket, which an upgrade must present as the `acp-ticket.<value>`
+ * subprotocol — and which the server echoes, without which a browser fails
+ * the handshake. The username is ignored, as the real server's default does.
+ * The state is one book for the whole server (the real server has one agent
+ * behind one path), reset with the server.
+ */
+export interface TicketsApi {
+  /** Require this key for the ticket endpoint and a ticketed upgrade. */
+  require(key: string): void;
+  /** The ticket endpoint answers 403 (origin not allowed). */
+  refuseOrigin(): void;
+  /** Issue tickets but never echo the subprotocol: a backend that is not acp-demux. */
+  silentUpgrade(): void;
+  /** Tickets issued so far. */
+  issued(): number;
+  /** Tickets redeemed by an upgrade so far. */
+  redeemed(): number;
+}
+
+/** Single-use, 15-second tickets bound to the profile path they were issued for. */
+class TicketBook {
+  issued = 0;
+  redeemed = 0;
+  private readonly live = new Map<string, { profile: Profile; expiresAt: number }>();
+
+  issue(profile: Profile): string {
+    const value = randomUUID();
+    this.live.set(value, { profile, expiresAt: Date.now() + 15_000 });
+    this.issued += 1;
+    return value;
+  }
+
+  /** Single use: the first presentation deletes the ticket, a second is refused. */
+  redeem(profile: Profile, value: string): boolean {
+    const entry = this.live.get(value);
+    if (!entry || entry.profile !== profile || Date.now() > entry.expiresAt) return false;
+    this.live.delete(value);
+    this.redeemed += 1;
+    return true;
+  }
+
+  reset(): void {
+    this.live.clear();
+    this.issued = 0;
+    this.redeemed = 0;
+  }
+}
+
+/** The profile an upgrade's path selects, or null when it selects none. */
+function profileOf(req: IncomingMessage): Profile | null {
+  try {
+    const path = decodeURIComponent(new URL(req.url ?? '/', 'http://e2e').pathname).replace(
+      /^\//,
+      '',
+    ) as Profile;
+    return PROFILES.includes(path) ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The profile a ticket request's path (`/<profile>/ticket`) selects, or null. */
+function ticketProfileOf(req: IncomingMessage): Profile | null {
+  try {
+    const match = /^\/([^/]+)\/ticket$/.exec(new URL(req.url ?? '/', 'http://e2e').pathname);
+    const profile = match?.[1] as Profile | undefined;
+    return profile && PROFILES.includes(profile) ? profile : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The Sec-WebSocket-Protocol values an upgrade offers, split per line. */
+function subprotocolsOf(req: IncomingMessage): string[] {
+  const header = req.headers['sec-websocket-protocol'];
+  const lines: string[] = Array.isArray(header) ? header : header === undefined ? [] : [header];
+  return lines.flatMap((line) => line.split(',').map((value: string) => value.trim()));
+}
+
+/** Answer a plain-HTTP status and destroy the socket: a refused upgrade. */
+function respondAndDestroy(socket: Duplex, status: number, message: string): void {
+  const body = message + '\n';
+  socket.write(
+    `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? 'Error'}\r\n` +
+      'Content-Type: text/plain\r\n' +
+      `Content-Length: ${Buffer.byteLength(body)}\r\n` +
+      'Connection: close\r\n\r\n' +
+      body,
+  );
+  socket.destroy();
+}
+
 export class FakeAgentServer {
   private readonly hub = new WireHub();
   private readonly http: http.Server;
-  private readonly wss = new WebSocketServer({ noServer: true });
+  /**
+   * Echoes a redeemed ticket's subprotocol, as the real server does, so a
+   * browser's handshake completes. Off (`tickets.silentUpgrade()`) it models a
+   * backend that is not acp-demux: the ticket is issued but the handshake
+   * does not echo it.
+   */
+  private readonly wss = new WebSocketServer({
+    noServer: true,
+    handleProtocols: (protocols) => {
+      if (!this.echoTickets) return false;
+      for (const protocol of protocols) {
+        if (protocol.startsWith(TICKET_SUBPROTOCOL)) return protocol;
+      }
+      return false;
+    },
+  });
   private readonly brains = new Map<Profile, FakeAgent>();
   private readonly wires = new Set<Wire>();
+  /** The single-use ticket store behind `tickets`. */
+  private readonly book = new TicketBook();
   private port = 0;
   private refusing = false;
+  /** The key the ticket endpoint demands; null when the server wants none. */
+  private ticketKey: string | null = null;
+  private refuseTicketOrigin = false;
+  private echoTickets = true;
 
   private constructor() {
-    this.http = http.createServer((_req, res) => {
-      res.writeHead(404);
-      res.end();
-    });
+    this.http = http.createServer((req, res) => this.onHttpRequest(req, res));
     this.http.on('upgrade', (req, socket, head) => {
-      let profile: Profile | null = null;
-      try {
-        const path = decodeURIComponent(new URL(req.url ?? '/', 'http://e2e').pathname).replace(
-          /^\//,
-          '',
-        ) as Profile;
-        profile = PROFILES.includes(path) ? path : null;
-      } catch {
-        profile = null;
-      }
+      const profile = profileOf(req);
       if (this.refusing || !profile) {
         socket.destroy();
         return;
       }
-      this.wss.handleUpgrade(req, socket, head, (ws) => this.onConnection(profile!, ws));
+      // A ticketed server refuses a plain upgrade: a browser cannot send the
+      // Basic header the key would need, so no ticket means no socket.
+      if (this.ticketKey !== null && !this.redeemUpgradeTicket(req, profile)) {
+        respondAndDestroy(socket, 401, 'ticket required');
+        return;
+      }
+      this.wss.handleUpgrade(req, socket, head, (ws) => this.onConnection(profile, ws));
     });
+  }
+
+  /** The plain-HTTP half of the server: the ticket endpoint, 404 otherwise. */
+  private onHttpRequest(req: IncomingMessage, res: http.ServerResponse): void {
+    const profile = ticketProfileOf(req);
+    if (this.ticketKey !== null && profile) {
+      this.onTicketRequest(req, res, profile);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  }
+
+  /** `POST <profile-path>/ticket`: CORS, then the Basic key, then one ticket. */
+  private onTicketRequest(req: IncomingMessage, res: http.ServerResponse, profile: Profile): void {
+    this.cors(req, res);
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    const origin = req.headers.origin;
+    if (this.refuseTicketOrigin || typeof origin !== 'string') {
+      res.writeHead(403);
+      res.end('origin not allowed\n');
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.writeHead(405);
+      res.end('POST required\n');
+      return;
+    }
+    if (!this.checkBasic(req)) {
+      res.writeHead(401);
+      res.end('Unauthorized\n');
+      return;
+    }
+    const ticket = this.book.issue(profile);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ticket, expiresIn: 15 }));
+  }
+
+  /** The Authorization header carries the key as its Basic password. */
+  private checkBasic(req: IncomingMessage): boolean {
+    const header = req.headers.authorization;
+    if (typeof header !== 'string' || !header.startsWith('Basic ')) return false;
+    let decoded: string;
+    try {
+      decoded = Buffer.from(header.slice('Basic '.length).trim(), 'base64').toString('utf8');
+    } catch {
+      return false;
+    }
+    const separator = decoded.indexOf(':');
+    if (separator < 0) return false;
+    return decoded.slice(separator + 1) === this.ticketKey;
+  }
+
+  /** CORS for the ticket exchange: the app's page origin is allowed. */
+  private cors(req: IncomingMessage, res: http.ServerResponse): void {
+    const origin = req.headers.origin;
+    if (typeof origin !== 'string') return;
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Vary', 'Origin');
+  }
+
+  /** Redeem the ticket an upgrade presents as its subprotocol. */
+  private redeemUpgradeTicket(req: IncomingMessage, profile: Profile): boolean {
+    const offered = subprotocolsOf(req);
+    const entry = offered.find((protocol) => protocol.startsWith(TICKET_SUBPROTOCOL));
+    if (!entry) return false;
+    // `silentUpgrade`: a backend that is not acp-demux does not look at
+    // the subprotocol at all — the upgrade is accepted, the ticket unconsumed.
+    if (!this.echoTickets) return true;
+    return this.book.redeem(profile, entry.slice(TICKET_SUBPROTOCOL.length));
   }
 
   static async start(): Promise<FakeAgentServer> {
@@ -105,6 +295,15 @@ export class FakeAgentServer {
   /** `ws://127.0.0.1:<port>/<profile>`. */
   url(profile: Profile): string {
     return `ws://127.0.0.1:${this.port}/${profile}`;
+  }
+
+  /**
+   * The server's plain-http origin: where the app's ticket exchange goes
+   * (`http://127.0.0.1:<port>`). The off-origin oracle exempts it, as it
+   * exempts the sockets: both are the agent transport.
+   */
+  origin(): string {
+    return `http://127.0.0.1:${this.port}`;
   }
 
   // -- brains ------------------------------------------------------------------
@@ -186,6 +385,21 @@ export class FakeAgentServer {
     refuseConnections: (on) => {
       this.refusing = on;
     },
+  };
+
+  /** The acp-demux ticket exchange: `require` turns it on (see `TicketsApi`). */
+  readonly tickets: TicketsApi = {
+    require: (key) => {
+      this.ticketKey = key;
+    },
+    refuseOrigin: () => {
+      this.refuseTicketOrigin = true;
+    },
+    silentUpgrade: () => {
+      this.echoTickets = false;
+    },
+    issued: () => this.book.issued,
+    redeemed: () => this.book.redeemed,
   };
 
   private addFault(method: string, action: FaultAction, opts?: Scope): void {
@@ -334,6 +548,10 @@ export class FakeAgentServer {
     this.hub.reset();
     this.brains.clear();
     this.refusing = false;
+    this.ticketKey = null;
+    this.refuseTicketOrigin = false;
+    this.echoTickets = true;
+    this.book.reset();
   }
 
   async close(): Promise<void> {

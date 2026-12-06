@@ -24,7 +24,7 @@ import { APP_ORIGIN } from './support/config';
  * | `crash`                          | `crash`                                                          | out-of-memory, renderer death                    |
  * | `renderer`                       | `evaluate` slower than `evaluateBoundMs`                         | a synchronous loop holding the tab               |
  * | `longtask-per`, `longtask-total` | `long-animation-frame` over budget                               | CPU storms that never touch the wire             |
- * | `off-origin`                     | a request off the app origin (not ws, data, blob)                | automatic remote fetches, stray calls            |
+ * | `off-origin`                     | a request off the app origin (not ws, data, blob, the agent server) | automatic remote fetches, stray calls            |
  * | `failed-same-origin`             | `requestfailed` on the app origin                                | missing assets (navigation aborts ignored)       |
  * | `rpc-cap`                        | agent side: a method over its call cap                           | request storms of any method                     |
  * | `unhandled-rpc`                  | agent side: "method not found", or a non-JSON frame              | calls the agent never advertised                 |
@@ -198,8 +198,22 @@ function isWebSocket(url: string): boolean {
   }
 }
 
-function attachPageOracles(page: Page, _agent: FakeAgentServer, state: OracleState): void {
-  void _agent;
+/**
+ * The agent server's own endpoints are transport, like its sockets: the ticket
+ * exchange goes there over http(s). Compared by address (host and port), not
+ * origin, because the derived ticket URL flips the scheme (ws -> https).
+ */
+function isAgentAddress(url: string, agent: FakeAgentServer): boolean {
+  try {
+    const parsed = new URL(url);
+    const agentUrl = new URL(agent.origin());
+    return parsed.hostname === agentUrl.hostname && parsed.port === agentUrl.port;
+  } catch {
+    return false;
+  }
+}
+
+function attachPageOracles(page: Page, agent: FakeAgentServer, state: OracleState): void {
   page.on('pageerror', (error) => {
     state.record('page-error', error.message);
   });
@@ -234,7 +248,7 @@ function attachPageOracles(page: Page, _agent: FakeAgentServer, state: OracleSta
   });
   page.on('request', (request) => {
     const url = request.url();
-    if (isWebSocket(url) || isSameOrigin(url)) return;
+    if (isWebSocket(url) || isSameOrigin(url) || isAgentAddress(url, agent)) return;
     try {
       const protocol = new URL(url).protocol;
       if (protocol.startsWith('data:') || protocol.startsWith('blob:')) return;

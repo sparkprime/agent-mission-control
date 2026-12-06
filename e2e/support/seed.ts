@@ -42,6 +42,12 @@ export interface SeedInput {
   expanded?: boolean;
   /** Override the URL (e.g. a dead endpoint for failure scenarios). */
   url?: string;
+  /** The acp-demux backend type with seeded credentials (Standard otherwise). */
+  backend?: 'acp-demux';
+  /** HTTP Basic username for the acp-demux ticket request. */
+  username?: string;
+  /** The acp-demux key; seeded keys are remembered ones (they go in the shared document). */
+  key?: string;
 }
 
 export async function seed(
@@ -59,13 +65,16 @@ export async function seed(
     url: c.url ?? agent.url(c.profile),
     enabled: c.enabled ?? true,
     order: i,
+    backend: c.backend ?? 'standard',
+    username: c.username ?? '',
+    key: c.key ?? '',
   }));
   const rail: RailState = { connections: {}, projects: {} };
   inputs.forEach((c, i) => {
     if (c.expanded) rail.connections[`c-e2e-${i + 1}`] = true;
   });
   const doc: PersistedDoc = {
-    version: 5,
+    version: 6,
     connections,
     prefs: { ...DEFAULT_PREFS, ...(input.prefs ?? {}) },
     subagents: {},

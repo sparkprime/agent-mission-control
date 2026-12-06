@@ -6,7 +6,8 @@ The tests themselves. Each file covers one feature area; each test is one small 
 
 | File                                    | Area                                                                                                                     |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `connections`                           | adding, testing, enabling and disabling connections; row states; server-down and reconnect                               |
+| `connections`                           | adding, testing, enabling and disabling connections; row states; server-down and reconnect; the dialog's backend types and key storage |
+| `ticket`                                | the acp-demux backend: the key-for-ticket exchange, one ticket per socket, the stated failure meanings |
 | `negotiation`                           | v1/v2 selection at connect, and the fallback and timeout branches                                                        |
 | `rail`, `browse`                        | the rail tree and project derivation; the browse pane a name-only rail click opens                                       |
 | `opening`, `navigation`                 | opening sessions by click, deep link, reload and new-session; back/forward, session rows as links, two tabs, unknown ids |

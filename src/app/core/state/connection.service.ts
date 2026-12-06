@@ -15,13 +15,16 @@ import {
   PersistenceStore,
   conflict,
   newConnectionId,
+  type BackendType,
   type PersistedConnection,
   type PersistedDoc,
   type PersistedModelPick,
   type PersistedSubagent,
   type PersistedUsage,
 } from '../persistence/local-storage';
+import { clearSessionKey, sessionKeyFor, setSessionKey } from '../persistence/session-keys';
 import { TabStore } from '../persistence/tab-store';
+import type { TicketCredentials } from '../acp/transport/acp-demux-transport';
 
 /**
  * Owns one runtime per configured connection. With the auto-connect preference
@@ -100,26 +103,70 @@ export class ConnectionService implements ConnectionHost {
 
   // -- connections (persisted, shared) ----------------------------------------
 
-  addConnection(input: { name: string; url: string }): void {
-    this.persistence.mutate((doc) => ({
-      ...doc,
-      connections: [
-        ...doc.connections,
-        {
-          id: newConnectionId(),
-          name: input.name.trim() || input.url,
-          url: input.url.trim(),
-          enabled: true,
-          order: doc.connections.length,
-        },
-      ],
-    }));
+  /**
+   * What the connections dialog saves: one write of every config field,
+   * including the routing of the acp-demux key (the dialog's
+   * password). A key saved with the *remember the password* consent goes
+   * into the shared document; one saved without it goes into this tab's
+   * `sessionStorage` only. Either way the key lives in exactly one
+   * place, and clearing the field clears both —
+   * `docs/decisions/key-storage.md`.
+   *
+   * An `id` of `''` adds a new connection; otherwise the named one is
+   * edited, and false — with nothing written anywhere — means it was removed
+   * in another tab since the dialog read it. The dialog shows that instead
+   * of closing.
+   */
+  saveConnection(input: {
+    id: string;
+    name: string;
+    url: string;
+    enabled: boolean;
+    order: number;
+    backend: BackendType;
+    username: string;
+    key: string;
+    /** The consent that puts the key in the shared document. */
+    rememberKey: boolean;
+  }): boolean {
+    const acpDemux = input.backend === 'acp-demux';
+    const key = acpDemux ? input.key.trim() : '';
+    const config = {
+      name: input.name.trim() || input.url.trim(),
+      url: input.url.trim(),
+      enabled: input.enabled,
+      order: input.order,
+      backend: input.backend,
+      username: acpDemux ? input.username.trim() : '',
+      key: acpDemux && input.rememberKey ? key : '',
+    };
+    const id = input.id || newConnectionId();
+    const result = this.persistence.mutate((doc) => {
+      if (input.id) {
+        if (!doc.connections.some((c) => c.id === input.id)) return conflict;
+        return {
+          ...doc,
+          connections: doc.connections.map((c) => (c.id === input.id ? { ...config, id } : c)),
+        };
+      }
+      return {
+        ...doc,
+        connections: [...doc.connections, { ...config, id, order: doc.connections.length }],
+      };
+    });
+    if (result === conflict) return false;
+    // The session key follows the doc: remembered keys leave it, forgotten
+    // ones live in it, and a standard backend has no key at all.
+    if (key && acpDemux && !input.rememberKey) setSessionKey(id, key);
+    else clearSessionKey(id);
+    return true;
   }
 
   /**
-   * Edit a connection. False, and nothing written, when the connection is not
-   * in the stored document — removed from another tab since the caller read
-   * it. The connections dialog shows that instead of closing.
+   * Edit a connection's config fields, key routing included, without the
+   * dialog: a runtime patching what it already has. False, and nothing
+   * written, when the connection is not in the stored document — removed from
+   * another tab since it was read.
    */
   updateConnection(config: PersistedConnection): boolean {
     const result = this.persistence.mutate((doc) => {
@@ -132,10 +179,25 @@ export class ConnectionService implements ConnectionHost {
     return result !== conflict;
   }
 
+  /**
+   * The credentials a connect should present: the acp-demux key from the
+   * shared document when it was remembered, from this tab's session storage
+   * when it was not, and null when there is none or the backend is standard —
+   * a plain socket, no ticket flow. The username is not a secret and always
+   * comes from the document.
+   */
+  effectiveCredentials(config: PersistedConnection): TicketCredentials | null {
+    if (config.backend !== 'acp-demux') return null;
+    const key = config.key || sessionKeyFor(config.id);
+    if (!key) return null;
+    return { username: config.username ?? '', key };
+  }
+
   removeConnection(id: string): void {
     this.persistence.mutate((doc) => {
       if (!doc.connections.some((c) => c.id === id)) return doc;
-      // A removed connection's caches go with it.
+      // A removed connection's caches go with it, in both documents.
+      clearSessionKey(id);
       const subagents = { ...doc.subagents };
       delete subagents[id];
       const usage = { ...doc.usage };
@@ -300,7 +362,10 @@ function sameConfig(a: PersistedConnection, b: PersistedConnection): boolean {
     a.name === b.name &&
     a.url === b.url &&
     a.enabled === b.enabled &&
-    a.order === b.order
+    a.order === b.order &&
+    a.backend === b.backend &&
+    a.username === b.username &&
+    a.key === b.key
   );
 }
 

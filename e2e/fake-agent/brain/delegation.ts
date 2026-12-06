@@ -192,12 +192,15 @@ export abstract class FakeAgentWithSubagents extends FakeAgent {
     this.emitChildState(child, 'running');
     // The child stays busy until cancelled (`session/cancel` with the child's
     // id is the one control a client has over an announced child); a safety
-    // timeout ends the turn if no cancel ever comes.
+    // timeout ends the turn if no cancel ever comes. 20 s, not 30: the turn
+    // has to end well inside the suite's 30 s settle deadline, or a spec that
+    // never cancels fails its own `settled()` while the timeout is still
+    // running.
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         this.childWaiters.delete(child.sessionId);
         resolve();
-      }, 30_000);
+      }, 20_000);
       this.childWaiters.set(child.sessionId, () => {
         clearTimeout(timer);
         this.childWaiters.delete(child.sessionId);

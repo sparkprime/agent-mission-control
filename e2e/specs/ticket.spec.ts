@@ -1,0 +1,199 @@
+import { test, expect, settled } from '../fixtures';
+import { seed } from '../support/seed';
+import { Rail } from '../pages/rail';
+
+/**
+ * The acp-demux backend: a password (the server's key) exchanged for a
+ * single-use ticket at the server's `POST <path>/ticket`, presented as the
+ * `acp-ticket.*` subprotocol. One ticket per socket (reconnects fetch a
+ * fresh one), the failure meanings the dialog and rail state, and the plain
+ * socket of a passwordless connection.
+ */
+test.describe('acp-demux tickets', () => {
+  test('a keyed connection exchanges one ticket per socket', async ({ page, agent }) => {
+    agent.tickets.require('sekret');
+    await seed(page, agent, {
+      connections: [{ profile: 'v2', backend: 'acp-demux', username: 'ada', key: 'sekret' }],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await expect(conn.row).toHaveAttribute('title', /Connected/);
+    await settled(page, agent);
+    expect(agent.tickets.issued()).toBe(1);
+    expect(agent.tickets.redeemed()).toBe(1);
+
+    // A dropped socket reconnects, fetching a fresh ticket: the old one is
+    // single-use, and never reused.
+    agent.faults.dropSockets('now');
+    await expect(conn.row).toHaveAttribute('title', /reconnecting/i);
+    await expect(conn.row).toHaveAttribute('title', /Connected/);
+    await settled(page, agent);
+    expect(agent.tickets.issued()).toBe(2);
+    expect(agent.tickets.redeemed()).toBe(2);
+  });
+
+  test('a v1 negotiation buys a ticket per attempt: two sockets, two tickets', async ({
+    page,
+    agent,
+  }) => {
+    agent.tickets.require('sekret');
+    await seed(page, agent, {
+      connections: [{ profile: 'v1', backend: 'acp-demux', key: 'sekret' }],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    await expect(rail.connection('fake-v1').row).toHaveAttribute('title', /Connected/);
+    await settled(page, agent);
+    // The v2-shaped attempt is answered v1, so the client retries on a fresh
+    // socket: two handshakes, each with its own single-use ticket.
+    expect(agent.log.count('initialize')).toBe(2);
+    expect(agent.tickets.issued()).toBe(2);
+    expect(agent.tickets.redeemed()).toBe(2);
+  });
+
+  test('a wrong password is stated as such (401)', async ({ page, agent }) => {
+    agent.tickets.require('right-key');
+    await seed(page, agent, {
+      connections: [{ profile: 'v2', backend: 'acp-demux', key: 'wrong-password' }],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await conn.expand();
+    await expect(conn.errorPane).toContainText('Wrong username or password (401)');
+    await settled(page, agent);
+    // No ticket was ever issued.
+    expect(agent.tickets.issued()).toBe(0);
+  });
+
+  test('a refused origin is stated with both its meanings (403)', async ({ page, agent }) => {
+    agent.tickets.require('sekret');
+    agent.tickets.refuseOrigin();
+    await seed(page, agent, {
+      connections: [{ profile: 'v2', backend: 'acp-demux', key: 'sekret' }],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await conn.expand();
+    await expect(conn.errorPane).toContainText(
+      'origin is not on the server’s --allow-origin list, or the URL is plain ws://',
+    );
+    await settled(page, agent);
+    expect(agent.tickets.issued()).toBe(0);
+  });
+
+  test('an unreachable wss server states the certificate and offers the trust link', async ({
+    page,
+    agent,
+  }) => {
+    // A wss:// URL against the plain-http fake: the ticket fetch fails at the
+    // TLS handshake, which the page sees exactly like an unreachable server
+    // or an untrusted certificate.
+    await seed(page, agent, {
+      connections: [
+        {
+          profile: 'v2',
+          url: agent.url('v2').replace('ws://', 'wss://'),
+          backend: 'acp-demux',
+          key: 'sekret',
+        },
+      ],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await conn.expand();
+    await expect(conn.errorPane).toContainText(
+      'unreachable, its certificate is not trusted in this browser yet',
+    );
+    // The link opens the server's own page: same host, port and path, https.
+    await expect(conn.trustLink).toHaveAttribute(
+      'href',
+      agent.url('v2').replace('ws://', 'https://'),
+    );
+    await settled(page, agent);
+  });
+
+  test('a backend without a ticket exchange carries the backend hint in the stated failure', async ({
+    page,
+    agent,
+    allow,
+  }) => {
+    // No `tickets.require`: the server has no ticket endpoint and answers no
+    // CORS preflight, so the fetch fails the way a standard backend fails —
+    // indistinguishable from an unreachable server, hence the combined meaning.
+    allow.consoleError(/has been blocked by CORS policy/);
+    await seed(page, agent, {
+      connections: [{ profile: 'v2', backend: 'acp-demux', key: 'sekret' }],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await conn.expand();
+    await expect(conn.errorPane).toContainText(
+      'unreachable, its certificate is not trusted in this browser yet, or it did not answer — check the backend type',
+    );
+    await settled(page, agent);
+    expect(agent.tickets.issued()).toBe(0);
+  });
+
+  test('a ticket the handshake does not echo is a wrong backend', async ({
+    page,
+    agent,
+    allow,
+  }) => {
+    agent.tickets.require('sekret');
+    // Tickets are issued, but the upgrade never echoes the subprotocol — the
+    // browser then fails the handshake, exactly as against a standard
+    // backend that happens to serve a ticket endpoint.
+    agent.tickets.silentUpgrade();
+    await seed(page, agent, {
+      connections: [{ profile: 'v2', backend: 'acp-demux', key: 'sekret' }],
+    });
+    // The browser closing the handshake it could not complete.
+    allow.socketClose();
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await conn.expand();
+    await expect(conn.errorPane).toContainText('did not complete the ticketed WebSocket handshake');
+    await settled(page, agent);
+    expect(agent.tickets.issued()).toBeGreaterThan(0);
+    expect(agent.tickets.redeemed()).toBe(0);
+  });
+
+  test('an acp-demux connection without a password is a plain socket', async ({ page, agent }) => {
+    // The server wants no key, and the connection has none: no ticket is
+    // fetched, and the socket carries no subprotocol.
+    await seed(page, agent, {
+      connections: [{ profile: 'v2', backend: 'acp-demux', username: 'ada' }],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    await expect(rail.connection('fake-v2').row).toHaveAttribute('title', /Connected/);
+    await settled(page, agent);
+    expect(agent.tickets.issued()).toBe(0);
+  });
+
+  test('a passwordless connection to a server that wants one fails at the handshake', async ({
+    page,
+    agent,
+  }) => {
+    agent.tickets.require('sekret');
+    await seed(page, agent, {
+      connections: [{ profile: 'v2', backend: 'acp-demux' }],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await conn.expand();
+    // A browser cannot put the Basic header on a WebSocket, so there is
+    // nothing to present: the handshake is refused.
+    await expect(conn.errorPane).toContainText('Connection lost');
+    await expect(conn.reconnectButton).toBeVisible();
+    await settled(page, agent);
+    expect(agent.tickets.issued()).toBe(0);
+  });
+});

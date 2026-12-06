@@ -14,9 +14,14 @@ import type {
 import type { AgentAdapter, SessionApi } from '../acp/protocol/agent';
 import type { JsonRpcId } from '../acp/transport/wire';
 import { RpcError } from '../acp/transport/wire';
-import { openWebSocketTransport } from '../acp/transport/ws-transport';
 import { negotiate, MissingSessionListError } from '../acp/protocol/negotiate';
-import type { Transport } from '../acp/transport/transport';
+import {
+  certificateTrustUrl,
+  transportOpener,
+  TicketError,
+  type TicketCredentials,
+  type TicketFailure,
+} from '../acp/transport/acp-demux-transport';
 import { buildProjectIndex, normalizeCwd, projectKey, type Project } from './project-index';
 import { SubagentRegistry } from './subagent-registry';
 import type { PersistedConnection, PersistedSubagent } from '../persistence/local-storage';
@@ -31,6 +36,8 @@ export interface ConnectionHost {
   setProjectExpanded(connectionId: string, cwd: string, expanded: boolean): void;
   /** Writes the config; false when the connection was removed elsewhere. */
   updateConnection(config: PersistedConnection): boolean;
+  /** The acp-demux credentials a connect presents; null for a plain socket. */
+  effectiveCredentials(config: PersistedConnection): TicketCredentials | null;
 }
 
 /**
@@ -110,6 +117,12 @@ export class ConnectionRuntime {
   readonly subagents: SubagentRegistry;
   readonly listing = signal(false);
   readonly expanded = signal(false);
+  /**
+   * The failure of the last ticket exchange, when the connection attempted
+   * one (an acp-demux backend with a key) and it did not succeed. Cleared
+   * on success and teardown; read by `certificateTrustLink`.
+   */
+  readonly ticketFailure = signal<TicketFailure | null>(null);
 
   private configInternal: PersistedConnection;
   /** The current persisted config; kept fresh by `applyConfig`. */
@@ -162,6 +175,17 @@ export class ConnectionRuntime {
   // -- reactive views -------------------------------------------------------
 
   readonly capabilities = computed(() => this.adapterInternal()?.capabilities ?? null);
+  /**
+   * The `open the server's page` link, offered in the rail's error pane when
+   * the last failure may be a certificate this browser has not accepted yet.
+   * Nothing detects the certificate: a failed exchange to a wss:// server is
+   * indistinguishable from an unreachable one, so the link is the remedy a
+   * user can try, not a diagnosis. A wss:// connection only, so a plain
+   * ws:// endpoint never shows it; null every other way.
+   */
+  readonly certificateTrustLink = computed(() =>
+    this.ticketFailure() === 'unreachable' ? certificateTrustUrl(this.config.url) : null,
+  );
   readonly projects: Signal<Project[]> = computed(() =>
     buildProjectIndex(this.id, this.sessions(), this.subagents.associations()),
   );
@@ -254,7 +278,10 @@ export class ConnectionRuntime {
     const url = this.config.url;
     this.status.set('connecting');
     try {
-      const openTransport = (): Promise<Transport> => openWebSocketTransport(url);
+      // The opener fetches a fresh ticket per socket (single-use as they
+      // are), including for each of a negotiation's retries, and is the
+      // plain socket whenever there are no credentials.
+      const openTransport = transportOpener(url, this.service.effectiveCredentials(this.config));
       this.status.set('initializing');
       const { adapter } = await negotiate(openTransport, (peer) => {
         void peer;
@@ -269,6 +296,7 @@ export class ConnectionRuntime {
       this.authMethods.set(adapter.authMethods);
       this.status.set('ready');
       this.errorText.set(null);
+      this.ticketFailure.set(null);
       this.wireAdapter(adapter);
       // `onReconnected` callbacks mean the socket dropped and came back, so
       // they do not fire on the first connect: a session opened while it is in
@@ -281,6 +309,7 @@ export class ConnectionRuntime {
     } catch (err) {
       if (this.disposed) throw err;
       this.teardownAdapter();
+      this.ticketFailure.set(err instanceof TicketError ? err.failure : null);
       if (err instanceof MissingSessionListError) {
         this.status.set('error');
         this.errorText.set(err.message);
@@ -434,6 +463,7 @@ export class ConnectionRuntime {
       clearTimeout(this.backoffTimer);
       this.backoffTimer = null;
     }
+    this.ticketFailure.set(null);
     this.subagents.clearReplays();
     this.heldRequests.clear();
     const adapter = this.adapterInternal();

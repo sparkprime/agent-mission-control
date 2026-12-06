@@ -26,6 +26,10 @@ A `v1` profile answers protocol 1 even to a v2-shaped `initialize`, which is how
 
 State lives per profile in its brain and survives across sockets within a test, as in a server that keeps running: a reload re-attaches and gets a full replay. `reset()` runs before every test and wipes brains (sessions are re-seeded with new random ids), capability patches, faults, the log, violations and `allow` declarations, and closes every socket.
 
+## Tickets
+
+`agent.tickets` models an [acp-demux](https://github.com/sparkprime/acp-demux) server's browser authentication: a keyed connection `POST`s the key as HTTP Basic to `/<profile>/ticket` (`require(key)` turns the endpoint on) and presents the issued single-use, 15-second ticket as the `acp-ticket.<value>` subprotocol, which the upgrade echoes — without the echo a browser fails the handshake, and `silentUpgrade()` makes exactly that case (a backend that is not acp-demux). A wrong key is 401, `refuseOrigin()` is 403, and a plain upgrade against a ticketed server is refused. The username is ignored, as the real server's default is. `issued()` and `redeemed()` count the exchange, and prove the app fetches one ticket per socket and never reuses one.
+
 ## Faults
 
 Applied to inbound requests in `wire.ts`, per method:

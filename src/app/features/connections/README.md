@@ -14,8 +14,21 @@ The result is a capability matrix. It is the app's primary diagnostic when a new
 
 ## Authentication
 
-There is no login flow. If connecting fails with an authentication error from an agent that advertises auth methods, the connection shows the "authentication required" status and the rail and browse pane point here, but this page can only show the advertised methods (as chips in a Test result). Methods that need a terminal, such as opencode's `auth login`, have to be run on the agent's host.
+There is no login flow. If connecting fails with an authentication error from an agent that advertises auth methods, the connection shows the "authentication required" status and the rail and browse pane point here, but this page can only show the advertised methods: a labelled "Advertised authentication methods" list at the bottom of a Test result, one row per method with its type — the spec allows several. The list is information only — the agent authenticates itself; methods that need a terminal, such as opencode's `auth login`, run on the agent's host.
 
-Browsers cannot send custom headers on a WebSocket, so a credential can only travel in the URL, which is stored as typed. The connection dialog warns when a plain `ws://` URL points at a non-loopback host, because traffic and any token in the URL are then unencrypted. The browser's own rules apply and are not worked around: a page served over `https://` can only open `wss://` URLs, and a `wss://` endpoint with a self-signed certificate must first be trusted once in the browser.
+### Backend types
+
+The dialog's Backend select decides how the URL is reached:
+
+- **Standard ACP WebSocket** — the default: a plain socket, no subprotocol. Covers every `websocketd`-style backend; the dialog's websocketd recipes show only for it.
+- **acp-demux** — a server that keeps one agent behind any number of sockets and can require a username/password. It reveals the username and password fields and the *open the server's page* link. The dialog's “password” is the server's shared key (`--key-file` / `ACP_DEMUX_KEY` in the server's own words): the word users know for the pair. Both fields are optional, and a connection without a password skips the exchange and opens a plain socket, whatever the backend type. Tickets are not standard ACP, so the type is explicit rather than guessed: against a standard backend the ticketed handshake fails.
+
+The password travels as the HTTP Basic password on `fetch`, which can send headers where a WebSocket cannot: the acp-demux server exchanges it for a one-time ticket, which the socket presents as the `acp-ticket.*` subprotocol. The ticket URL is derived from the connection URL, so there is nothing extra to configure. The failures of the exchange state their meanings (unreachable, wrong credentials, refused origin, wrong backend) in the error text — the meanings come from `core/acp/transport/acp-demux-transport.ts`.
+
+A password is a secret: the *remember the password* checkbox is the consent that stores it in the shared document; without it, it lives in this tab's session storage and a new tab asks for it again (`docs/decisions/key-storage.md`).
+
+For `wss://` URLs the dialog links to the server's own page, and the rail's error pane offers the same link when an exchange failed the way an untrusted certificate fails. Nothing detects a self-signed certificate — a failed `fetch` to a `wss://` server is indistinguishable from an unreachable one — so the link, which opens the page a certificate has to be accepted on, is a remedy to try, not a diagnosis.
+
+Browsers cannot send custom headers on a WebSocket, so on the standard type a credential can only travel in the URL, which is stored as typed. The connection dialog warns when a plain `ws://` URL points at a non-loopback host, because traffic and any token in the URL are then unencrypted. The browser's own rules apply and are not worked around: a page served over `https://` can only open `wss://` URLs, and a `wss://` endpoint with a self-signed certificate must first be accepted once in the browser (see Backend types for how the app offers that).
 
 The first-run explanation and security note live on the landing page (`features/landing`).
