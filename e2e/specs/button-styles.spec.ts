@@ -66,7 +66,7 @@ for (const theme of ['light', 'dark'] as const) {
     }) => {
       await seed(page, agent, { prefs: { theme } });
       await page.emulateMedia({ colorScheme: theme });
-      await page.goto('/connections');
+      await page.goto('/settings');
       await pinTransitions(page);
       // The button from the field report: `Add connection` (`btn primary`).
       const add = new ConnectionsPage(page).addButton;
@@ -98,7 +98,7 @@ for (const theme of ['light', 'dark'] as const) {
     test('plain and icon buttons take the hover surface', async ({ page, agent }) => {
       await seed(page, agent, { prefs: { theme } });
       await page.emulateMedia({ colorScheme: theme });
-      await page.goto('/connections');
+      await page.goto('/settings');
       await pinTransitions(page);
       const card = new ConnectionsPage(page).card('fake-v2');
 

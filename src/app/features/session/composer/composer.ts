@@ -407,7 +407,7 @@ export class Composer {
     if (open.model.phase() === 'error') return 'Session unavailable.';
     if (open.model.phase() === 'replaying') return 'Loading session…';
     if (open.connection.status() === 'auth-required')
-      return 'This agent requires authentication — see the Connections page.';
+      return 'This agent requires authentication — see the Connections section of Settings.';
     const child = this.childOf();
     if (child) {
       return 'This is a subagent session — send instructions through its parent.';

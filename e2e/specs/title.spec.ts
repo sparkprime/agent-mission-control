@@ -50,7 +50,9 @@ test.describe('the document title', () => {
     // The static screens name the page; the rail has no link to Connections.
     allow.socketClose();
     await page.goto('/connections');
-    await expect.poll(() => title(page)).toBe('Connections — Mission Control');
+    // The old Connections URL redirects to Settings.
+    await page.waitForURL('**/settings');
+    await expect.poll(() => title(page)).toBe('Settings — Mission Control');
     await settled(page, agent);
   });
 });

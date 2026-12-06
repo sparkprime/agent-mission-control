@@ -12,7 +12,7 @@ import { menu } from '../pages/menu';
 test.describe('connections', () => {
   test('add a connection via the dialog (the only spec that does)', async ({ page, agent }) => {
     const connections = new ConnectionsPage(page);
-    await page.goto('/connections');
+    await page.goto('/settings');
     await connections.addButton.click();
     await connections.dialog.fill('added agent', agent.url('v2'));
     await connections.dialog.save.click();
@@ -40,7 +40,7 @@ test.describe('connections', () => {
     // so the pending row is observable.
     agent.faults.delay('initialize', 1200, { socket: 'second' });
     const connections = new ConnectionsPage(page);
-    await page.goto('/connections');
+    await page.goto('/settings');
     const card = connections.card('fake-v2');
     await card.testButton.click();
     await expect(card.testingRow).toBeVisible();
@@ -117,7 +117,7 @@ test.describe('connections', () => {
 
   test('the add dialog hints at websocketd recipes for real agents', async ({ page }) => {
     const connections = new ConnectionsPage(page);
-    await page.goto('/connections');
+    await page.goto('/settings');
     await connections.addButton.click();
     const hints = connections.dialog.setupHints;
     // The install line covers both package managers.
@@ -144,7 +144,7 @@ test.describe('connections', () => {
   test('the recipes follow the backend in the edit dialog too', async ({ page, agent }) => {
     await seed(page, agent);
     const connections = new ConnectionsPage(page);
-    await page.goto('/connections');
+    await page.goto('/settings');
     await connections.card('fake-v2').editButton.click();
     await expect(connections.dialog.root).toContainText('Edit connection');
     // Add and edit show the same panel: the recipes are there for the standard
@@ -156,7 +156,7 @@ test.describe('connections', () => {
 
   test('a plain ws:// URL to a non-loopback host warns in the dialog', async ({ page }) => {
     const connections = new ConnectionsPage(page);
-    await page.goto('/connections');
+    await page.goto('/settings');
     await connections.addButton.click();
     await connections.dialog.urlField.fill('ws://example.com:8765');
     await expect(connections.dialog.insecureWarning).toContainText('non-loopback');
@@ -167,7 +167,7 @@ test.describe('connections', () => {
 
   test('a malformed URL cannot be saved', async ({ page }) => {
     const connections = new ConnectionsPage(page);
-    await page.goto('/connections');
+    await page.goto('/settings');
     await connections.addButton.click();
     await connections.dialog.urlField.fill('not a url');
     await expect(connections.dialog.urlErrorHint).toContainText('Must be a ws:// or wss:// URL');
@@ -209,7 +209,7 @@ test.describe('connections', () => {
       ],
     });
     const connections = new ConnectionsPage(page);
-    await page.goto('/connections');
+    await page.goto('/settings');
     const card = connections.card('dead-endpoint');
     await card.testButton.click();
     await expect(card.matrixError).toContainText(/Connection lost/i);
@@ -224,7 +224,7 @@ test.describe('connections', () => {
       ],
     });
     const connections = new ConnectionsPage(page);
-    await page.goto('/connections');
+    await page.goto('/settings');
     await expect(connections.card('primary').statusBadge).toHaveText(/ready/);
     await expect(connections.card('legacy').statusBadge).toHaveText(/ready/);
     await settled(page, agent);
@@ -234,7 +234,7 @@ test.describe('connections', () => {
     page,
   }) => {
     const connections = new ConnectionsPage(page);
-    await page.goto('/connections');
+    await page.goto('/settings');
     await connections.addButton.click();
     // Standard is the default and shows no credentials.
     await expect(connections.dialog.backendSelect).toHaveValue('standard');
@@ -272,7 +272,7 @@ test.describe('connections', () => {
     page,
   }) => {
     const connections = new ConnectionsPage(page);
-    await page.goto('/connections');
+    await page.goto('/settings');
     await connections.addButton.click();
     await connections.dialog.fill('keyed agent', 'ws://127.0.0.1:4097/acp');
     await connections.dialog.backendSelect.selectOption('acp-demux');

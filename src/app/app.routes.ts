@@ -51,17 +51,21 @@ export const routes: Routes = [
   },
   {
     path: 'connections',
-    loadComponent: () =>
-      import('./features/connections/connections.page').then((m) => m.ConnectionsPage),
+    pathMatch: 'full',
+    redirectTo: '/settings',
   },
   {
     path: 'connections/add-project/:connectionId',
-    loadComponent: () =>
-      import('./features/projects/add-project.page').then((m) => m.AddProjectPage),
+    redirectTo: 'settings/add-project/:connectionId',
   },
   {
     path: 'settings',
     loadComponent: () => import('./features/settings/settings.page').then((m) => m.SettingsPage),
+  },
+  {
+    path: 'settings/add-project/:connectionId',
+    loadComponent: () =>
+      import('./features/projects/add-project.page').then((m) => m.AddProjectPage),
   },
   { path: '**', redirectTo: '/' },
 ];

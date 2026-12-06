@@ -331,12 +331,12 @@ test.describe('settings and persistence', () => {
   }) => {
     await seed(page, agent);
     const connections = new ConnectionsPage(page);
-    await page.goto('/connections');
+    await page.goto('/settings');
     // The context-level seed reaches a second page: both tabs boot from the
     // same shared document, each with its own socket.
     const page2 = await context.newPage();
     attachOracles(page2, agent, oracleState);
-    await page2.goto('/connections');
+    await page2.goto('/settings');
     const connections2 = new ConnectionsPage(page2);
     await expect(connections.card('fake-v2').statusBadge).toHaveText(/ready/);
     await expect(connections2.card('fake-v2').statusBadge).toHaveText(/ready/);
@@ -405,11 +405,11 @@ test.describe('settings and persistence', () => {
     allow,
   }) => {
     await seed(page, agent);
-    await page.goto('/connections');
+    await page.goto('/settings');
     const connections = new ConnectionsPage(page);
     const page2 = await context.newPage();
     attachOracles(page2, agent, oracleState);
-    await page2.goto('/connections');
+    await page2.goto('/settings');
     // The dialog reads the connection...
     await connections.card('fake-v2').editButton.click();
     await expect(connections.dialog.root).toContainText('Edit connection');

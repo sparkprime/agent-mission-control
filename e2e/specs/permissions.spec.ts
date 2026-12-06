@@ -97,6 +97,11 @@ for (const profile of PROFILES) {
             title: 'Tool calls (other)',
             description: 'Add your own answer',
           },
+          q2: {
+            type: 'string',
+            title: 'Notes',
+            description: 'Anything else worth noting?',
+          },
         },
         required: [],
       },
@@ -114,8 +119,8 @@ for (const profile of PROFILES) {
       await expect(session.permission.all).toHaveCount(1);
       const reply = agent.request(opened.sessionId, { kind: 'elicitation', params: questions });
 
-      // Two questions, not four: the `_custom` fields are folded in.
-      await expect(session.elicitation.questions).toHaveCount(2);
+      // Three questions, not five: the `_custom` fields are folded in.
+      await expect(session.elicitation.questions).toHaveCount(3);
       await expect(session.elicitation.root).not.toContainText('(other)');
       // The question is above its answers, and each answer shows its description.
       const question = await session.elicitation.questions.first().boundingBox();
@@ -165,6 +170,43 @@ for (const profile of PROFILES) {
       await settled(page, agent);
     });
 
+    test('free-text answers are multiline boxes', async ({ page, agent }) => {
+      await seed(page, agent, { connections: [{ profile }] });
+      await page.goto('/');
+      const opened = await openSeededSession(page, agent, { profile });
+      const session = new SessionPage(page);
+      await session.composer.send_('run the suite');
+      await expect(session.permission.all).toHaveCount(1);
+      const reply = agent.request(opened.sessionId, { kind: 'elicitation', params: questions });
+
+      // Enter starts a new line, and the own-answer box grows to fit it.
+      await session.elicitation.choice('Type your own answer').first().click();
+      const own = session.elicitation.ownAnswer.first();
+      await expect(own).toBeFocused();
+      const oneLine = (await own.boundingBox())!;
+      await own.fill('Only the last thought');
+      await own.press('Enter');
+      await own.type('plus a note');
+      expect((await own.boundingBox())!.height).toBeGreaterThan(oneLine.height);
+
+      // A question without fixed answers is a multiline box too.
+      const plain = session.elicitation.field('q2');
+      await plain.fill('a note');
+      await plain.press('Enter');
+      await plain.type('and more');
+      await session.elicitation.accept.click();
+
+      const answered = (await reply) as { action: string; content: Record<string, unknown> };
+      expect(answered.action).toBe('accept');
+      expect(answered.content).toEqual({
+        q0_custom: 'Only the last thought\nplus a note',
+        q2: 'a note\nand more',
+      });
+      await expect(session.elicitation.all).toHaveCount(0);
+      await session.permission.option('Allow once').click();
+      await expect(session.composer.send).toBeVisible();
+      await settled(page, agent);
+    });
     test('an agent without elicitation capability skips the form', async ({ page, agent }) => {
       await seed(page, agent, { connections: [{ profile }] });
       agent.capabilities(profile, { elicitation: false });

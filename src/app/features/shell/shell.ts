@@ -6,7 +6,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
+import { RouterLink, RouterOutlet } from '@angular/router';
 import { Icon } from '../../ui/icon';
 import { Rail } from '../rail/rail';
 import { TabStore } from '../../core/persistence/tab-store';
@@ -22,7 +22,7 @@ import { PageTitle } from './title';
  */
 @Component({
   selector: 'app-shell',
-  imports: [RouterOutlet, Rail, Icon],
+  imports: [RouterOutlet, RouterLink, Rail, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="shell" [class.rail-hidden]="!railVisible()" [class.narrow]="narrow()">
@@ -31,6 +31,9 @@ import { PageTitle } from './title';
           <div class="brand">
             <img class="brand-mark" src="favicon.svg" alt="" width="22" height="22" />
             <span class="brand-name grow ellipsis">Mission Control</span>
+            <a class="icon-btn" routerLink="/settings" aria-label="Settings" title="Settings">
+              <app-icon name="settings" [size]="15" />
+            </a>
             <button
               type="button"
               class="icon-btn"
@@ -70,6 +73,14 @@ import { PageTitle } from './title';
           >
             <app-icon name="panel" [size]="15" />
           </button>
+          <a
+            class="settings-toggle icon-btn"
+            routerLink="/settings"
+            aria-label="Settings"
+            title="Settings"
+          >
+            <app-icon name="settings" [size]="15" />
+          </a>
         }
         <router-outlet />
       </main>
@@ -119,6 +130,12 @@ import { PageTitle } from './title';
       left: 10px;
       z-index: 6;
     }
+    .settings-toggle {
+      position: absolute;
+      top: 8px;
+      left: 44px;
+      z-index: 6;
+    }
     .resize-handle {
       position: absolute;
       top: 0;
@@ -141,7 +158,7 @@ import { PageTitle } from './title';
       display: none;
     }
     .shell.rail-hidden .main-pane {
-      --head-inset: 46px;
+      --head-inset: 82px;
     }
 
     @media (max-width: 900px) {

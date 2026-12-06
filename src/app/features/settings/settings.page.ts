@@ -1,15 +1,18 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { PersistenceStore, type DisplayPreferences } from '../../core/persistence/local-storage';
 import { HighlightService } from '../../ui/highlight';
+import { ConnectionManager } from '../connections/connection-manager';
 
 /** Routed at `/settings`. Each control writes one `DisplayPreferences` field. */
 @Component({
   selector: 'app-settings-page',
-  imports: [],
+  imports: [ConnectionManager],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       <header class="page-head"><h1>Settings</h1></header>
+
+      <app-connection-manager />
 
       <section class="card">
         <h2>Appearance</h2>
@@ -94,18 +97,6 @@ import { HighlightService } from '../../ui/highlight';
       </section>
 
       <section class="card">
-        <h2>Connections</h2>
-        <label class="check">
-          <input
-            type="checkbox"
-            [checked]="prefs().autoConnect"
-            (change)="set('autoConnect', $any($event.target).checked)"
-          />
-          <span>Connect to all agents when the page loads</span>
-        </label>
-      </section>
-
-      <section class="card">
         <h2>Attention</h2>
         <label class="check">
           <input
@@ -115,17 +106,6 @@ import { HighlightService } from '../../ui/highlight';
           />
           <span>Browser notifications when a hidden tab needs input or a turn finishes</span>
         </label>
-      </section>
-
-      <section class="card">
-        <h2>About</h2>
-        <p class="muted">
-          agent-mission-control — a browser UI for talking to coding agents over the
-          <a href="https://agentclientprotocol.com" target="_blank" rel="noopener noreferrer"
-            >Agent Client Protocol</a
-          >. The browser persists only how to reach your agents (plus display preferences); sessions
-          and history are always re-derived from the agent.
-        </p>
       </section>
     </div>
   `,

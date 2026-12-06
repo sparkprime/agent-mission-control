@@ -160,11 +160,8 @@ export class Rail {
     return new RailConnection(this.page, name);
   }
 
-  get footConnectionButton(): Locator {
-    return this.page.getByRole('button', { name: 'Connection' });
-  }
-
-  get settingsButton(): Locator {
-    return this.page.getByRole('button', { name: 'Settings' });
+  /** The settings link in the shell's brand row. */
+  get settingsLink(): Locator {
+    return this.page.getByRole('link', { name: 'Settings' });
   }
 }

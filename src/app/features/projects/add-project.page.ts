@@ -7,7 +7,7 @@ import { A11yModule } from '@angular/cdk/a11y';
 import { Icon } from '../../ui/icon';
 
 /**
- * Routed at `/connections/add-project/:connectionId`. It is a modal rendered
+ * Routed at `/settings/add-project/:connectionId`. It is a modal rendered
  * in the main pane, not over the previous screen, so closing it navigates to
  * `/` rather than back.
  */

@@ -27,8 +27,7 @@ import { Icon } from '../../ui/icon';
           wrapper, a reverse proxy with auth — is the agent side's business.
         </p>
         <div class="actions">
-          <a class="btn primary" routerLink="/connections">Add a connection</a>
-          <a class="btn" routerLink="/settings">Settings</a>
+          <a class="btn primary" routerLink="/settings">Add a connection</a>
         </div>
         <p class="muted small">
           Security note: an ACP server can run commands on its host. Any WebSocket endpoint

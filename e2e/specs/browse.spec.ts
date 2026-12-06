@@ -154,11 +154,11 @@ test.describe('the browse pane', () => {
       message: 'authentication required: log in again',
     });
     agent.faults.dropSockets('now');
-    await expect(browse.banner).toContainText('Authentication required — see Connections');
-    // The banner's way out is the Connections page.
+    await expect(browse.banner).toContainText('Authentication required — see Settings');
+    // The banner's way out is the connections section of Settings.
     await expect(browse.banner.getByRole('link', { name: 'Open' })).toHaveAttribute(
       'href',
-      '/connections',
+      '/settings',
     );
     await settled(page, agent);
   });

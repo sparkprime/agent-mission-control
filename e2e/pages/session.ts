@@ -142,9 +142,14 @@ export class SessionPage {
     return this.crumbs.locator('.crumb').filter({ hasText: text });
   }
 
-  /** The rename affordance next to the title (present only when the agent supports renaming). */
+  /**
+   * The title crumb itself, which opens the rename editor — present only
+   * while the agent supports renaming. Located by class, not role and name:
+   * the button's accessible name is the session title, which can equal
+   * another control's label.
+   */
   get renameButton(): Locator {
-    return this.page.getByRole('button', { name: 'Rename session' });
+    return this.page.locator('app-session-header .title-btn');
   }
 
   /** The inline rename input. */

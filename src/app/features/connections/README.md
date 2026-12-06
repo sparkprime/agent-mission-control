@@ -1,6 +1,6 @@
 # connections
 
-The manager for connection configs (name, URL, enabled, order), which are the only agent-related thing the browser stores. The page lists them with live status and offers add, edit, enable/disable, reorder and remove.
+The manager for connection configs (name, URL, enabled, order), which are the only agent-related thing the browser stores. It is the Connections section of the Settings page (`ConnectionManager`), listing the configs with live status and offering add, edit, enable/disable, reorder and remove.
 
 ## Statuses
 

@@ -18,8 +18,11 @@
  * Cancel answer without content. Each question reads top to bottom, text then
  * answers; an agent's `<name>_custom` text field next to a choice is folded
  * into it as a last "Type your own answer" option rather than shown as a
- * second question. A URL-mode elicitation shows the address in full and opens
- * it only after a confirmation; its "Done" answers cancel.
+ * second question. Every free-text answer — the plain-text question and the
+ * "Type your own answer" box — is a multiline box that grows with what is
+ * typed, like the composer's (src/app/features/session/composer/composer.ts).
+ * A URL-mode elicitation shows the address in full and opens it only after a
+ * confirmation; its "Done" answers cancel.
  */
 import {
   afterNextRender,
@@ -224,6 +227,12 @@ function choicesOf(field: ElicitationField): FormField['choices'] {
   return values.map((v) => ({ value: v, label: v, description: null }));
 }
 
+/** One line tall, growing with the content until the cap, then scrolling. */
+function autosize(el: HTMLTextAreaElement): void {
+  el.style.height = 'auto';
+  el.style.height = `${Math.min(240, el.scrollHeight)}px`;
+}
+
 @Component({
   selector: 'app-elicitation-form',
   imports: [Icon],
@@ -339,14 +348,14 @@ function choicesOf(field: ElicitationField): FormField['choices'] {
                         <span class="choice-text grow">
                           <span class="choice-label">Type your own answer</span>
                           @if (isCustomOn(field)) {
-                            <input
+                            <textarea
                               class="input"
-                              type="text"
+                              rows="1"
                               [name]="field.customKey"
                               aria-label="Your own answer"
                               [value]="value(field.customKey) ?? ''"
-                              (input)="setValue(field.customKey, $any($event.target).value)"
-                            />
+                              (input)="onText($any($event.target), field.customKey)"
+                            ></textarea>
                           }
                         </span>
                       </label>
@@ -384,14 +393,14 @@ function choicesOf(field: ElicitationField): FormField['choices'] {
                         <span class="choice-text grow">
                           <span class="choice-label">Type your own answer</span>
                           @if (isCustomOn(field)) {
-                            <input
+                            <textarea
                               class="input"
-                              type="text"
+                              rows="1"
                               [name]="field.customKey"
                               aria-label="Your own answer"
                               [value]="value(field.customKey) ?? ''"
-                              (input)="setValue(field.customKey, $any($event.target).value)"
-                            />
+                              (input)="onText($any($event.target), field.customKey)"
+                            ></textarea>
                           }
                         </span>
                       </label>
@@ -399,14 +408,14 @@ function choicesOf(field: ElicitationField): FormField['choices'] {
                   </div>
                 }
                 @default {
-                  <input
+                  <textarea
                     class="input"
-                    type="text"
+                    rows="1"
                     [name]="field.name"
                     [attr.aria-labelledby]="field.heading ? domId(field, 'title') : null"
                     [value]="value(field.name) ?? ''"
-                    (input)="setValue(field.name, $any($event.target).value)"
-                  />
+                    (input)="onText($any($event.target), field.name)"
+                  ></textarea>
                 }
               }
             </div>
@@ -527,6 +536,9 @@ function choicesOf(field: ElicitationField): FormField['choices'] {
     .choice-text > .input {
       margin-top: 4px;
     }
+    textarea.input {
+      resize: none;
+    }
     .url-mode {
       padding: var(--pad-lg);
       display: flex;
@@ -611,6 +623,12 @@ export class ElicitationForm {
     this.values.update((v) => ({ ...v, [name]: value }));
   }
 
+  /** A free-text answer stores what was typed and grows its box to fit it. */
+  onText(target: HTMLTextAreaElement, name: string): void {
+    this.setValue(name, target.value);
+    autosize(target);
+  }
+
   isChosen(field: FormField, value: string): boolean {
     const current = this.values()[field.name];
     return field.control === 'multi'
@@ -640,10 +658,14 @@ export class ElicitationForm {
     if (!on) return;
     if (field.control === 'single') this.setValue(field.name, undefined);
     afterNextRender(
-      () =>
-        this.host.nativeElement
-          .querySelector<HTMLInputElement>(`input[type="text"][name="${field.customKey}"]`)
-          ?.focus(),
+      () => {
+        const box = this.host.nativeElement.querySelector<HTMLTextAreaElement>(
+          `textarea[name="${field.customKey}"]`,
+        );
+        if (!box) return;
+        box.focus();
+        autosize(box);
+      },
       { injector: this.injector },
     );
   }

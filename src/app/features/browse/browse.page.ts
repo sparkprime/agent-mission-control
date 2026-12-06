@@ -61,7 +61,7 @@ interface Banner {
                 <button type="button" class="btn small" (click)="rt.reconnect()">Reconnect</button>
               }
               @case ('connections') {
-                <a class="btn small" routerLink="/connections">Open</a>
+                <a class="btn small" routerLink="/settings">Open</a>
               }
             }
           </div>
@@ -100,7 +100,7 @@ interface Banner {
         <app-icon name="error" [size]="20" />
         <h2>Connection not found</h2>
         <p class="muted">The connection may have been removed.</p>
-        <a class="btn" routerLink="/connections">Connections</a>
+        <a class="btn" routerLink="/settings">Connections</a>
       </div>
     }
   `,
@@ -247,7 +247,7 @@ export class BrowsePage {
       case 'auth-required':
         return {
           icon: 'key',
-          text: 'Authentication required — see Connections',
+          text: 'Authentication required — see Settings',
           action: 'connections',
         };
       case 'error':

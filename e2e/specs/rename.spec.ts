@@ -23,6 +23,13 @@ test.describe('renaming a session', () => {
     const session = new SessionPage(page);
     const project = new Rail(page).connection('fake-v2').project('agent-mission-control');
 
+    // The crumb is a real button: the keyboard reaches it too.
+    await session.renameButton.focus();
+    await page.keyboard.press('Enter');
+    await expect(session.titleInput).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(session.titleInput).toHaveCount(0);
+
     await session.renameButton.click();
     // The editor starts from the title the agent last reported.
     await expect(session.titleInput).toHaveValue('Fix auth bug');

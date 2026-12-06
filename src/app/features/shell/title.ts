@@ -89,12 +89,10 @@ export class PageTitle {
         return this.browseLeaf(page);
       case 'c/:connectionId/d/:cwd/new':
         return 'New session';
-      case 'connections':
-        return 'Connections';
-      case 'connections/add-project/:connectionId':
-        return 'Add project';
       case 'settings':
         return 'Settings';
+      case 'settings/add-project/:connectionId':
+        return 'Add project';
       default:
         return null; // the landing route has no leaf
     }

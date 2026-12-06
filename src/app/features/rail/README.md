@@ -8,7 +8,8 @@ The left-hand tree of every connection, its projects and their sessions. It owns
 - **Project**: colour-and-initial icon, label (full path as tooltip), a "+" to start a session, and a menu.
 - **Session**: title and relative time, highlighted when it is the one open in this tab. Subagent children nest under their parent row, indented, marked with a bot glyph and one step quieter. They are never root rows.
 - **More**: pages in older sessions, per connection and per project.
-- The footer links to Connections and Settings.
+
+Settings is not linked from the rail: the shell's brand row owns the Settings link, so the tree takes the rail's full height.
 
 The connection name and the project label name no session, so they link to the browse pane and never create anything; see `features/browse`. The "+" and "Add project" actions go to `/c/:id/new` (`features/session`) and `features/projects`.
 

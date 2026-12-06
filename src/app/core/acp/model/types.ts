@@ -25,7 +25,7 @@ export interface AuthMethod {
 /**
  * What the connected agent supports, after normalising each version's
  * capability layout. Every UI feature that depends on an optional operation
- * reads this object; the connections page shows it as a matrix.
+ * reads this object; the connections section of Settings shows it as a matrix.
  */
 export interface AgentCapabilities {
   protocolVersion: ProtocolVersion;

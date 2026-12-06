@@ -551,8 +551,8 @@ class RailProject {
                 @case ('auth-required') {
                   <div class="conn-error warn">
                     <app-icon name="key" [size]="13" />
-                    <span class="ellipsis grow">Authentication required — see Connections</span>
-                    <a class="btn small" routerLink="/connections">Open</a>
+                    <span class="ellipsis grow">Authentication required — see Settings</span>
+                    <a class="btn small" routerLink="/settings">Open</a>
                   </div>
                 }
                 @case ('disabled') {
@@ -596,16 +596,6 @@ class RailProject {
             }
           </section>
         }
-      </div>
-
-      <div class="rail-foot">
-        <button type="button" class="foot-btn" routerLink="/connections">
-          <app-icon name="plug" [size]="14" />
-          <span>Connection</span>
-        </button>
-        <button type="button" class="foot-btn" routerLink="/settings" aria-label="Settings">
-          <app-icon name="settings" [size]="14" />
-        </button>
       </div>
     </div>
   `,
@@ -742,29 +732,6 @@ class RailProject {
       background: var(--bg-hover);
       color: var(--text);
     }
-    .rail-foot {
-      display: flex;
-      gap: var(--pad-xs);
-      padding: var(--pad-md);
-      border-top: 1px solid var(--border);
-    }
-    .foot-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 10px;
-      border-radius: var(--radius-sm);
-      font-size: 13px;
-      color: var(--text-muted);
-      flex: 1;
-      justify-content: center;
-    }
-    .foot-btn:last-child {
-      flex: none;
-    }
-    .foot-btn:first-child {
-      justify-content: flex-start;
-    }
   `,
 })
 export class Rail {
@@ -842,7 +809,7 @@ export class Rail {
       case 'reconnecting':
         return `${runtime.errorText() ?? 'Connection lost'} — reconnecting…`;
       case 'auth-required':
-        return 'Authentication required — see Connections';
+        return 'Authentication required — see Settings';
       case 'error':
         return `${runtime.errorText() ?? 'Connection failed'} — click to reconnect`;
       case 'disabled':
@@ -875,7 +842,7 @@ export class Rail {
       {
         label: 'Edit…',
         icon: 'edit',
-        action: () => void this.router.navigate(['/connections'], { fragment: runtime.id }),
+        action: () => void this.router.navigate(['/settings'], { fragment: runtime.id }),
       },
       { separator: true },
       {
@@ -892,7 +859,7 @@ export class Rail {
   }
 
   addProject(runtime: ConnectionRuntime): void {
-    void this.router.navigate(['/connections', 'add-project', runtime.id]);
+    void this.router.navigate(['/settings', 'add-project', runtime.id]);
   }
 
   protected readonly relativeTime = relativeTime;

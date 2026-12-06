@@ -8,13 +8,14 @@
  * title in the connection's session list.
  *
  * **Rename** is offered when the agent supports `session/set_title`, and never
- * for a subagent child (its parent names it). A button beside the title, or
- * the menu entry, swaps the title for an input: Enter or blur sends, Escape
- * cancels, and an empty or unchanged edit is not sent, because ACP has no way
- * to clear a title. The edit is not applied optimistically: the agent persists
- * the title and its answer, possibly a normalised form of what was typed, is
- * what the crumb and the rail row then show. A failure leaves the title as
- * the agent last reported it and shows the error next to the crumbs.
+ * for a subagent child (its parent names it). The title crumb itself is the
+ * affordance — a real button, so the keyboard reaches it too — and the menu
+ * entry opens the same editor: Enter or blur sends, Escape cancels, and an
+ * empty or unchanged edit is not sent, because ACP has no way to clear a
+ * title. The edit is not applied optimistically: the agent persists the title
+ * and its answer, possibly a normalised form of what was typed, is what the
+ * crumb and the rail row then show. A failure leaves the title as the agent
+ * last reported it and shows the error next to the crumbs.
  *
  * **Usage.** Once the agent sends `usage_update`, a thin bar fills with the
  * share of the context window in use — a `role="meter"`, which keeps the
@@ -78,19 +79,17 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
             (keydown.escape)="cancelEdit()"
             (blur)="commit()"
           />
+        } @else if (canRename()) {
+          <button
+            type="button"
+            class="crumb title title-btn"
+            title="Rename session"
+            (click)="startEdit()"
+          >
+            {{ title() || 'Untitled' }}
+          </button>
         } @else {
           <span class="crumb title">{{ title() || 'Untitled' }}</span>
-          @if (canRename()) {
-            <button
-              type="button"
-              class="rename-btn"
-              aria-label="Rename session"
-              title="Rename session"
-              (click)="startEdit()"
-            >
-              <app-icon name="edit" [size]="11" />
-            </button>
-          }
         }
       </div>
       @if (renameError()) {
@@ -180,31 +179,19 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
     .crumb.title {
       color: var(--text);
     }
-    .rename-btn {
-      /* A compact, fixed-label affordance next to the title — a button whose
-         name is the title itself would shadow the title text for assistive
-         tech and make it collide with role-based lookups of other controls. */
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 18px;
-      height: 18px;
-      flex: none;
-      border: none;
-      padding: 0;
-      margin: 0;
-      background: none;
+    .title-btn {
+      /* The title crumb is itself the rename affordance while the agent
+         supports it: the thing to change is the thing clicked, and no second
+         control competes with the crumb text. Its accessible name is the title
+         it shows — it reads as the crumb it is — and the overflow menu carries
+         the fixed "Rename session" label for lookups. */
       border-radius: var(--radius-sm);
-      color: var(--text-faint);
-      cursor: pointer;
-      transition:
-        background 0.12s var(--ease),
-        color 0.12s var(--ease);
+      /* The hover wash extends past the glyphs without shifting the crumbs. */
+      padding-inline: 2px;
+      margin-inline: -2px;
     }
-    .rename-btn:hover,
-    .rename-btn:focus-visible {
+    .title-btn:hover {
       background: var(--bg-hover);
-      color: var(--text);
     }
     input.title-edit {
       flex: 0 1 auto;

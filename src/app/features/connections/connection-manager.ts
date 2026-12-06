@@ -8,7 +8,11 @@ import { isInsecureNonLoopback, isValidConnectionUrl } from '../../core/acp/tran
 import { certificateTrustUrl, transportOpener } from '../../core/acp/transport/acp-demux-transport';
 import { negotiate } from '../../core/acp/protocol/negotiate';
 import type { AgentCapabilities, AuthMethod } from '../../core/acp/model/types';
-import type { BackendType } from '../../core/persistence/local-storage';
+import {
+  PersistenceStore,
+  type BackendType,
+  type DisplayPreferences,
+} from '../../core/persistence/local-storage';
 
 interface TestResult {
   ok: boolean;
@@ -47,8 +51,9 @@ interface ConnectionDraft {
 }
 
 /**
- * `CapabilityMatrix` renders one Test result; `ConnectionsPage` is the routed
- * manager at `/connections`.
+ * `CapabilityMatrix` renders one Test result; `ConnectionManager` is the
+ * Connections section of the Settings page: the connection cards with their
+ * Test buttons, the add/edit dialog, and the auto-connect preference.
  */
 @Component({
   selector: 'app-capability-matrix',
@@ -210,18 +215,18 @@ class CapabilityMatrix {
 }
 
 @Component({
-  selector: 'app-connections-page',
+  selector: 'app-connection-manager',
   imports: [Icon, CapabilityMatrix, A11yModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page">
-      <header class="page-head">
-        <h1>Connections</h1>
+    <section class="card" id="connections">
+      <div class="section-head">
+        <h2>Connections</h2>
         <div class="grow"></div>
         <button type="button" class="btn primary" (click)="newConnection()">
           <app-icon name="plus" [size]="13" /> Add connection
         </button>
-      </header>
+      </div>
 
       @if (runtimes().length === 0) {
         <div class="empty-state">
@@ -441,30 +446,46 @@ class CapabilityMatrix {
           </div>
         </div>
       }
-    </div>
+
+      <label class="check">
+        <input
+          type="checkbox"
+          [checked]="prefs().autoConnect"
+          (change)="setAutoConnect($any($event.target).checked)"
+        />
+        <span>Connect to all agents when the page loads</span>
+      </label>
+    </section>
   `,
   styles: `
     :host {
       display: block;
-      height: 100%;
-      overflow-y: auto;
     }
-    .page {
-      max-width: 860px;
-      margin: 0 auto;
+    .card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      background: var(--bg-raised);
       padding: var(--pad-lg);
       display: flex;
       flex-direction: column;
-      gap: var(--pad-lg);
+      gap: var(--pad-md);
     }
-    .page-head {
+    .section-head {
       display: flex;
       align-items: center;
       gap: var(--pad-md);
     }
-    .page-head h1 {
+    .section-head h2 {
       margin: 0;
-      font-size: 18px;
+      font-size: 14px;
+    }
+    .check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .check input {
+      width: auto;
     }
     .empty-state {
       display: flex;
@@ -614,7 +635,7 @@ class CapabilityMatrix {
     }
   `,
 })
-export class ConnectionsPage {
+export class ConnectionManager {
   private readonly connections = inject(ConnectionService);
   private readonly menuService = inject(MenuService);
 
@@ -624,6 +645,13 @@ export class ConnectionsPage {
   readonly saveConflict = signal(false);
   readonly testResults = signal<Record<string, TestResult>>({});
   readonly testing = signal<string | null>(null);
+
+  private readonly persistence = inject(PersistenceStore);
+  readonly prefs = this.persistence.prefs;
+
+  setAutoConnect(enabled: boolean): void {
+    this.persistence.updatePrefs({ autoConnect: enabled } as Partial<DisplayPreferences>);
+  }
 
   newConnectionDraft(): ConnectionDraft {
     return {
