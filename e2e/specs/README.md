@@ -18,7 +18,7 @@ The tests themselves. Each file covers one feature area; each test is one small 
 | `subagents`                             | child sessions, announced (spec) and opencode-style (inferred from a tool call)                                          |
 | `settings`                              | preferences, auto-connect, what a reload keeps (including the usage cache), unreadable or old storage; the two documents across two tabs (merge, conflict, per-tab isolation)                                              |
 | `shell`                                 | the frame around the screens: rail visibility, its resize handle and bounds, the narrow-viewport drawer                  |
-| `attention`                             | what a hidden tab signals: title prefix, favicon badge, OS notification                                                  |
+| `attention`                             | what a hidden tab signals: title prefix, OS notification; the live favicon status badge                                  |
 | `security`                              | sanitisation, link hardening, remote-image gating, terminal output as text                                               |
 | `button-styles`                         | hover paint of the shared button primitives, in both themes                                                              |
 | `oracles`                               | proof that each generic oracle fires; not a feature area                                                                 |

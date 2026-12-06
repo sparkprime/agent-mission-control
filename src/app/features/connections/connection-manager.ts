@@ -1,4 +1,14 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router } from '@angular/router';
 import { ConnectionService } from '../../core/state/connection.service';
 import type { ConnectionRuntime } from '../../core/state/connection-runtime';
 import { A11yModule } from '@angular/cdk/a11y';
@@ -638,6 +648,7 @@ class CapabilityMatrix {
 export class ConnectionManager {
   private readonly connections = inject(ConnectionService);
   private readonly menuService = inject(MenuService);
+  private readonly router = inject(Router);
 
   readonly runtimes = this.connections.runtimes;
   readonly editing = signal<ConnectionDraft | null>(null);
@@ -648,6 +659,26 @@ export class ConnectionManager {
 
   private readonly persistence = inject(PersistenceStore);
   readonly prefs = this.persistence.prefs;
+
+  /**
+   * The connection whose edit dialog the deep link asks for, as the route
+   * fragment: the rail's Edit… navigates to /settings#<connection id>.
+   */
+  private readonly fragment = toSignal(inject(ActivatedRoute).fragment, { initialValue: null });
+
+  constructor() {
+    effect(() => {
+      const id = this.fragment();
+      if (!id) return;
+      const runtime = this.runtimes().find((r) => r.id === id);
+      if (runtime) {
+        this.editConnection(runtime);
+        document.getElementById('connections')?.scrollIntoView();
+      }
+      // Consume the fragment either way — the URL shows what the screen shows.
+      void this.router.navigate([], { fragment: undefined, replaceUrl: true });
+    });
+  }
 
   setAutoConnect(enabled: boolean): void {
     this.persistence.updatePrefs({ autoConnect: enabled } as Partial<DisplayPreferences>);

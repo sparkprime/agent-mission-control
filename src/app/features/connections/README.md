@@ -2,6 +2,8 @@
 
 The manager for connection configs (name, URL, enabled, order), which are the only agent-related thing the browser stores. It is the Connections section of the Settings page (`ConnectionManager`), listing the configs with live status and offering add, edit, enable/disable, reorder and remove.
 
+The rail's connection menu Edit… deep-links here with the connection's id as the URL fragment; the manager opens that connection's edit dialog, scrolls to the section, and consumes the fragment so the URL shows what the screen shows.
+
 ## Statuses
 
 Each card shows a status dot and a label for the `ConnectionRuntime` status: disabled, idle (never opened), connecting, initializing, ready, authentication required, error, reconnecting. The vocabulary is core's; this page, the rail and the browse pane only present it.

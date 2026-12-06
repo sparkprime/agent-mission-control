@@ -321,4 +321,24 @@ test.describe('connections', () => {
     expect(remembered?.key).toBe('sekret');
     expect(await sessionKeys()).toEqual({});
   });
+
+  test("the rail's Edit… opens that connection's edit dialog", async ({ page, agent }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    const conn = new Rail(page).connection('fake-v2');
+    // The row's actions appear on hover: the row must be hovered for the
+    // actions button to take pointer events.
+    await conn.row.hover();
+    await conn.actionsButton.click();
+    await menu(page).item('Edit…').click();
+    const connections = new ConnectionsPage(page);
+    await expect(connections.dialog.root).toContainText('Edit connection');
+    // The dialog is the named connection's, and the fragment is consumed:
+    // the URL says /settings, and a reload does not reopen the dialog.
+    await expect(connections.dialog.nameField).toHaveValue('fake-v2');
+    await expect(page).toHaveURL(/\/settings$/);
+    await connections.dialog.cancel.click();
+    await expect(connections.dialog.root).toBeHidden();
+    await settled(page, agent);
+  });
 });

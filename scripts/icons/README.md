@@ -7,6 +7,8 @@ The two SVGs in `public/` are the hand-edited sources. Everything else is genera
 | `public/favicon.svg` | Source. Heavier strokes, for tab sizes (16-32px). Also used as the SVG tab icon. |
 | `public/favicon-large.svg` | Source. Lighter strokes, for 64px and up. |
 | `public/favicon.ico` | Generated from `favicon.svg` at 16, 32 and 48px (fallback for older browsers). |
+| `public/favicon-busy.svg` / `.ico` | Generated from `favicon.svg`, the satellite motif recoloured green: a turn is running. |
+| `public/favicon-error.svg` / `.ico` | Generated from `favicon.svg`, the satellite motif recoloured red: the last turn stopped uncleanly. |
 | `public/icon-128.png` | Generated from `favicon-large.svg`. |
 | `public/apple-touch-icon.png` | Generated from `favicon-large.svg` at 180px, with the rounded tile and border removed because iOS applies its own mask. |
 
@@ -35,3 +37,9 @@ restructure the SVGs, check `apple-touch-icon.png` by eye.
 - The satellite sits at the centre of the 64x64 grid; the orbit is a circle of radius 40 centred at
   (3.7, 60.3), so the tangent at the satellite points south-east. The planet is concentric with it.
 - The readout lines (top right) are decorative and are expected to smudge at 16px.
+- The status variants (`favicon-busy`, `favicon-error`) recolour the satellite and its
+  readout lines together, the one amber motif, so a running or uncleanly stopped session
+  keeps its logo and changes one element. Busy is the orbit green so motion matches the
+  orbit; error is `#ff4d4d`, brighter than the app's `--danger` text red because a 16px
+  dot on the dark tile needs more luminance than type. The tab icon is swapped between
+  them by `features/session/attention.ts`.

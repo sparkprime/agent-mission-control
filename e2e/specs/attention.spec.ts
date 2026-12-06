@@ -5,10 +5,12 @@ import { SessionPage } from '../pages/session';
 import { openSeededSession } from '../pages/flows';
 
 /**
- * Hidden-tab attention: a tab in the background flags a title prefix, a
- * favicon badge and (with the preference on and permission granted) an OS
- * notification when the open session needs input or finishes a turn, and
- * clears both signs when it becomes visible again.
+ * Hidden-tab attention: a tab in the background flags a title prefix and
+ * (with the preference on and permission granted) an OS notification when
+ * the open session needs input or finishes a turn, and clears the prefix
+ * when the tab becomes visible again. The favicon is the other tab-strip
+ * sign but not this one's: a live status badge painted whether the tab is
+ * visible or not, specced unpatched below.
  *
  * Named exceptions to "no mocks below the DOM", alongside the storage-quota
  * spec in `settings.spec.ts`: headless Chromium cannot hide a tab
@@ -91,7 +93,7 @@ function recordedNotifications(page: Page): Promise<{ title: string; body?: stri
 }
 
 test.describe('hidden-tab attention', () => {
-  test('a session needing input in a hidden tab flags the title, favicon and notifies', async ({
+  test('a session needing input in a hidden tab flags the title and notifies', async ({
     page,
     agent,
   }) => {
@@ -109,10 +111,12 @@ test.describe('hidden-tab attention', () => {
     await setTabVisible(page, false);
     await session.composer.send_('a hidden turn');
 
-    // The agent asks for permission: the tab is hidden, so the signs go up.
-    // The title leads with the live session title, the attention flag before it.
+    // The agent asks for permission: the tab is hidden, so the flag goes up.
+    // The title leads with the live session title, the attention flag before
+    // it; the icon stays the standard one, because a pending request is
+    // "needs you", the unmarked status.
     await expect.poll(title).toBe('⚠ Input needed · Fix auth bug — Mission Control');
-    await expect.poll(favicon).toMatch(/^data:image\/png;base64,/);
+    await expect.poll(favicon).toMatch(/\/favicon\.svg$/);
     expect(await recordedNotifications(page)).toEqual([
       {
         title: 'This session needs your input',
@@ -120,10 +124,9 @@ test.describe('hidden-tab attention', () => {
       },
     ]);
 
-    // Coming back to the tab clears the signs.
+    // Coming back to the tab clears the prefix.
     await setTabVisible(page, true);
     await expect.poll(title).toBe('Fix auth bug — Mission Control');
-    expect(await favicon()).not.toMatch(/^data:image\/png;base64,/);
 
     // The app keeps working: the turn finishes once answered.
     await session.permission.option('Allow once').click();
@@ -156,6 +159,46 @@ test.describe('hidden-tab attention', () => {
 
     await setTabVisible(page, true);
     await expect.poll(title).toBe('a finishing turn — Mission Control');
+    await settled(page, agent);
+  });
+});
+
+test.describe('favicon status', () => {
+  test('the icon tracks the open session live: busy green, stopped-unclean red', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    const { sessionId } = await openSeededSession(page, agent);
+    const favicon = () =>
+      page.evaluate(() => document.querySelector<HTMLLinkElement>("link[rel~='icon']")?.href ?? '');
+
+    // A running turn paints the busy satellite. A live status, not a
+    // hidden-tab flag: no visibility patch, no backgrounding.
+    agent.push(sessionId, { sessionUpdate: 'state_update', state: 'running' });
+    await expect.poll(favicon).toMatch(/\/favicon-busy\.svg$/);
+
+    // A turn that stops uncleanly paints red, whatever the reason...
+    agent.push(sessionId, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'refusal' });
+    await expect.poll(favicon).toMatch(/\/favicon-error\.svg$/);
+
+    // ...and red stays for as long as the session sits there stopped.
+    agent.push(sessionId, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'error' });
+    await expect.poll(favicon).toMatch(/\/favicon-error\.svg$/);
+
+    // A clean end turn is the standard icon again, and the next turn clears
+    // red by itself: the running report resets the stop reason.
+    agent.push(sessionId, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' });
+    await expect.poll(favicon).toMatch(/\/favicon\.svg$/);
+    agent.push(sessionId, {
+      sessionUpdate: 'state_update',
+      state: 'idle',
+      stopReason: 'cancelled',
+    });
+    await expect.poll(favicon).toMatch(/\/favicon-error\.svg$/);
+    agent.push(sessionId, { sessionUpdate: 'state_update', state: 'running' });
+    await expect.poll(favicon).toMatch(/\/favicon-busy\.svg$/);
     await settled(page, agent);
   });
 });

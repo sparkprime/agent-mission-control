@@ -10,7 +10,9 @@
  * **Requests from the agent** are not timeline entities. A permission request
  * renders right after the tool call it concerns; one with no tool call, or
  * whose tool call is not in the timeline, and every elicitation, goes at the
- * end. A request is positioned by tool call id. Notices
+ * end. A request is positioned by tool call id. Answered, a question is
+ * replaced by its green record (`entities/answer.ts`), a timeline entity
+ * inserted where the form stood, so the agent's reply follows it. Notices
  * (live-only banners) also render after the timeline rather than at the point
  * they arrived, followed by dim one-line notes such as "The agent withdrew a
  * request."
@@ -33,9 +35,10 @@
  * this possible. Live updates never restore anything, or a reader scrolled up
  * would be dragged back whenever a message arrived.
  *
- * **Prompt navigation.** The user's own messages are landmarks: the toolbar
- * buttons and Alt+Up / Alt+Down step to the previous or next one. Alt+arrows
- * are left alone while the focus is in a non-empty text field.
+ * **Prompt navigation.** The user's own messages, and the questions they
+ * answered, are landmarks: the toolbar buttons and Alt+Up / Alt+Down step to
+ * the previous or next one. Alt+arrows are left alone while the focus is in a
+ * non-empty text field.
  *
  * Every entity wrapper has `content-visibility: auto` instead of the list being
  * virtualised: see `docs/decisions/transcript-not-virtualized.md`.
@@ -53,7 +56,12 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import type { Entity, MessageEntity, ToolCallEntity } from '../../../core/acp/model/types';
+import type {
+  AnswerEntity,
+  Entity,
+  MessageEntity,
+  ToolCallEntity,
+} from '../../../core/acp/model/types';
 import type { SessionModel } from '../../../core/state/session.model';
 import { Icon } from '../../../ui/icon';
 import { PersistenceStore } from '../../../core/persistence/local-storage';
@@ -68,6 +76,7 @@ import {
   UnknownEntityView,
 } from './entities/misc';
 import { ElicitationForm, PermissionCard } from './entities/requests';
+import { AnswerEntityView } from './entities/answer';
 
 /** Where a prompt lands when navigating to it: just below the top edge (px). */
 const PROMPT_ALIGN = 12; // keep in step with `.entity.prompt { scroll-margin-top }`
@@ -78,6 +87,7 @@ type Segment =
   | { kind: 'message'; key: string; role: 'user' | 'agent'; entity: MessageEntity }
   | { kind: 'thought'; key: string; entity: MessageEntity }
   | { kind: 'tool'; key: string; entity: ToolCallEntity }
+  | { kind: 'answer'; key: string; entity: AnswerEntity }
   | { kind: 'terminal'; key: string; entity: Extract<Entity, { kind: 'terminal' }> }
   | { kind: 'compaction'; key: string; entity: Extract<Entity, { kind: 'compaction' }> }
   | {
@@ -118,6 +128,7 @@ type Segment =
     UnknownEntityView,
     PermissionCard,
     ElicitationForm,
+    AnswerEntityView,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -142,6 +153,11 @@ type Segment =
             @case ('tool') {
               <div class="entity tools" [attr.data-key]="segment.key">
                 <app-tool-call [entity]="segment.entity" [sessionId]="model().sessionId" />
+              </div>
+            }
+            @case ('answer') {
+              <div class="entity prompt" [attr.data-key]="segment.key">
+                <app-answer-entity [entity]="segment.entity" />
               </div>
             }
             @case ('terminal') {
@@ -311,8 +327,9 @@ type Segment =
     .entity.tools:has(+ .entity.tools) {
       padding-bottom: 0;
     }
-    /* The user's own message is the one reliable landmark: space it out, and
-       let prompt navigation land just below the top edge. */
+    /* The user's own words are the reliable landmarks — their messages, and
+       the questions they answered: space them out, and let prompt navigation
+       land just below the top edge. */
     .entity.prompt {
       margin-top: var(--pad-xl);
       scroll-margin-top: 12px;
@@ -417,6 +434,10 @@ export class Transcript implements OnDestroy {
       const entity = sig();
       if (entity.kind === 'tool') {
         segments.push({ kind: 'tool', key, entity });
+        continue;
+      }
+      if (entity.kind === 'answer') {
+        segments.push({ kind: 'answer', key, entity });
         continue;
       }
       if (entity.kind === 'message') {

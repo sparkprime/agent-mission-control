@@ -48,7 +48,23 @@ const buildIco = (sizes, svg) => {
 const small = read('favicon.svg');
 const large = read('favicon-large.svg');
 
+// Status variants of the tab icon: features/session/attention.ts swaps the
+// icon links between them as the open session runs or stops uncleanly. The
+// tracked object and its readout lines are one amber motif, so a single
+// replacement recolours the pair.
+const statuses = [
+  ['busy', '#00e050'],
+  ['error', '#ff4d4d'],
+];
+
 writeFileSync(join(publicDir, 'favicon.ico'), buildIco([16, 32, 48], small));
 writeFileSync(join(publicDir, 'icon-128.png'), render(large, 128));
 writeFileSync(join(publicDir, 'apple-touch-icon.png'), render(fullBleed(large), 180));
-console.log('Wrote favicon.ico, icon-128.png, apple-touch-icon.png to public/');
+for (const [name, color] of statuses) {
+  const svg = small.replaceAll('#ffb454', color);
+  writeFileSync(join(publicDir, `favicon-${name}.svg`), svg);
+  writeFileSync(join(publicDir, `favicon-${name}.ico`), buildIco([16, 32, 48], svg));
+}
+console.log(
+  'Wrote favicon.ico, icon-128.png, apple-touch-icon.png, favicon-busy.*, favicon-error.* to public/',
+);

@@ -1,7 +1,10 @@
 /**
  * The two kinds of request the agent makes of the user. Both render inline in
  * the transcript and are answered through `SessionStore`, which removes the
- * request once answered; neither leaves a record in the timeline.
+ * request once answered. A permission answer leaves nothing behind — the tool
+ * call it authorises reports itself. An answered question is replaced by its
+ * green record (`answer.ts`), a prompt landmark like the user's own messages
+ * (`docs/decisions/answered-requests.md`).
  *
  * **Permission card.** The title, an optional markdown description, the subject
  * (the tool call as JSON, or the command), and one button per option, styled by
@@ -15,7 +18,11 @@
  * **Elicitation form.** Built from the request's field list: boolean, number,
  * a choice (radio list), a multi-choice (checkboxes) or text. Required fields
  * are marked, and Accept stays disabled until each has an answer. Decline and
- * Cancel answer without content. Each question reads top to bottom, text then
+ * Cancel answer without content. Accept records what was chosen — a chosen
+ * option by its label, a typed answer verbatim, a boolean as Yes/No — and
+ * Decline and Cancel record one line of their own; the record rides the
+ * response to `SessionStore.respondElicitation`. Each question reads top to
+ * bottom, text then
  * answers; an agent's `<name>_custom` text field next to a choice is folded
  * into it as a last "Type your own answer" option rather than shown as a
  * second question. Every free-text answer — the plain-text question and the
@@ -37,6 +44,7 @@ import {
   signal,
 } from '@angular/core';
 import type {
+  AnswerLine,
   ElicitationField,
   ElicitationRequest,
   PermissionOption,
@@ -697,6 +705,7 @@ export class ElicitationForm {
 
   accept(): void {
     const content: Record<string, unknown> = {};
+    const lines: AnswerLine[] = [];
     for (const field of this.view()) {
       const value = this.values()[field.name];
       if (Array.isArray(value)) {
@@ -706,12 +715,45 @@ export class ElicitationForm {
       }
       const custom = this.customText(field);
       if (field.customKey && custom !== '') content[field.customKey] = custom;
+      const answer = this.answerOf(field);
+      if (answer !== null) {
+        lines.push({ question: field.description || field.title || field.name, answer });
+      }
     }
-    this.sessionStore.respondElicitation(this.request(), { action: 'accept', content });
+    this.sessionStore.respondElicitation(this.request(), { action: 'accept', content }, lines);
+  }
+
+  /**
+   * The text one field's chosen answer reads as in the record, or null when
+   * the field was left unanswered. A typed own answer wins verbatim; a
+   * chosen option reads its label; a boolean is Yes/No.
+   */
+  private answerOf(field: FormField): string | null {
+    const custom = this.customText(field);
+    if (custom !== '') return custom;
+    const value = this.values()[field.name];
+    if (field.control === 'boolean') {
+      return value === true ? 'Yes' : value === false ? 'No' : null;
+    }
+    if (Array.isArray(value)) {
+      const labels = value.map((v) => field.choices.find((c) => c.value === v)?.label ?? String(v));
+      return labels.length > 0 ? labels.join(', ') : null;
+    }
+    if (value === undefined || value === null || value === '') return null;
+    if (field.control === 'single') {
+      return field.choices.find((c) => c.value === value)?.label ?? String(value);
+    }
+    return String(value);
   }
 
   respond(action: 'decline' | 'cancel'): void {
-    this.sessionStore.respondElicitation(this.request(), { action });
+    // URL mode's "Done" answers cancel without anything answered in-app, so
+    // there is nothing to record (docs/decisions/answered-requests.md).
+    const lines =
+      this.request().mode === 'url'
+        ? null
+        : [{ question: '', answer: action === 'decline' ? 'Declined' : 'Cancelled' }];
+    this.sessionStore.respondElicitation(this.request(), { action }, lines);
   }
 
   openUrl(): void {

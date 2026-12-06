@@ -557,6 +557,27 @@ export interface ElicitationRequest {
 
 export type PendingRequest = PermissionRequest | ElicitationRequest;
 
+/** One answered field of a request: the question next to the answer given. */
+export interface AnswerLine {
+  question: string;
+  answer: string;
+}
+
+/**
+ * The record a request this tab answered leaves in the timeline, keyed
+ * `answer:<request id>` where the request stood. The client's own state, not
+ * protocol state — an agent never replays an answer — so it dies with the
+ * model it lives in (`docs/decisions/answered-requests.md`).
+ */
+export interface AnswerEntity {
+  kind: 'answer';
+  id: string;
+  /** The headline the request was asked under: the elicitation message. */
+  title: string;
+  /** Each answered question next to its chosen answer, in form order. */
+  lines: AnswerLine[];
+}
+
 // ---------------------------------------------------------------------------
 // Entity keys — `type:id`, stable across replays
 // ---------------------------------------------------------------------------
@@ -567,6 +588,7 @@ export type Entity =
   | TerminalEntity
   | CompactionEntity
   | SubagentEntity
+  | AnswerEntity
   | UnknownEntity;
 
 interface UnknownEntity {

@@ -40,10 +40,10 @@ html[data-density='compact'] {
 
 /* Neutral surfaces. Colour is exceptional, and almost everything is
    monochrome: status, running, hover, selection. Green marks the user's own
-   words — the message band in the transcript, the focus of a text entry —
-   plus the one primary button; the diff's green is data, like syntax
-   highlighting. Orange means progress is blocked or at risk; red means
-   failure. */
+   words — the message band in the transcript, the answers they give an
+   agent's questions, the focus of a text entry — plus the one primary
+   button; the diff's green is data, like syntax highlighting. Orange means
+   progress is blocked or at risk; red means failure. */
 @mixin light-tokens {
   color-scheme: light;
   --bg: #ffffff;

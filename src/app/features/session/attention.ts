@@ -1,26 +1,35 @@
 /**
- * Hidden-tab attention. When the open session needs input (a permission or
- * elicitation request is pending) or finishes a turn while the tab is in the
- * background, the favicon becomes a coloured dot (amber for input, green for
- * done) and a browser notification may be shown. Both signs clear when the
- * tab becomes visible again. The title prefix is not written here: the
- * `attention` signal is exposed for `features/shell/title.ts`, which owns the
- * document title and composes the prefix over the live title.
+ * Two tab-strip signs, owned here because both read the session this tab
+ * shows (`docs/decisions/favicon-status.md`):
  *
- * Only transitions count: the first state observed, and any change while the
- * tab is visible, never flag. "Done" means activity returned to idle
- * on a session that has entries. Notifications need the `notifications`
- * preference and a permission the browser already granted (the Settings page
- * asks for it), and are limited to one per 30 seconds.
+ * The favicon is a live status badge, painted whether the tab is visible or
+ * not. Three looks, switched by swapping the `link[rel~='icon']` hrefs between
+ * generated variants: a green satellite while a turn runs, red when the last
+ * turn stopped uncleanly (any stop reason but `end_turn`), the standard amber
+ * satellite otherwise — idle, a pending request, or no session open. "Needs
+ * you" is the unmarked state: the icon answers "is it busy?", and the next
+ * turn clears red by itself, because the running report resets the stop
+ * reason.
  *
- * This only watches the session this tab shows. A request for a session no
- * view shows is held by its connection until one opens it
- * (`core/state/connection-runtime.ts`); it does not flag the tab.
+ * The title prefix and the browser notification are hidden-tab attention
+ * flags, and only transitions count: the first state observed, and any
+ * change while the tab is visible, never flag. "Done" means activity
+ * returned to idle on a session that has entries. The `attention` signal is
+ * exposed for `features/shell/title.ts`, which owns the document title and
+ * composes the prefix over the live title. The notification needs the
+ * `notifications` preference and a permission the browser already granted
+ * (the Settings page asks for it), and is limited to one per 30 seconds.
+ *
+ * A request for a session no view shows is held by its connection until one
+ * opens it (`core/state/connection-runtime.ts`); it does not flag the tab.
  */
 import { effect, inject, Injectable, signal, Injector } from '@angular/core';
 import type { WritableSignal } from '@angular/core';
 import type { OpenSession } from '../../core/state/session.store';
 import { PersistenceStore } from '../../core/persistence/local-storage';
+
+/** A status variant of the tab icon; `null` is the standard one. */
+type FaviconStatus = 'busy' | 'error' | null;
 
 @Injectable({ providedIn: 'root' })
 export class AttentionService {
@@ -32,12 +41,17 @@ export class AttentionService {
   private readonly open = signal<WritableSignal<OpenSession | null> | null>(null);
   private readonly dirty = signal(false);
 
-  private readonly baseFavicon = typeof document !== 'undefined' ? 'favicon.ico' : '';
   private lastState = '';
   private notified = false;
 
-  /** Called once by the session page with the store's current-session signal. */
+  /**
+   * Called by the session page with the store's current-session signal. The
+   * page is constructed on every visit to the session route, so an already
+   * tracked signal returns rather than stacking a second set of listeners
+   * and effects.
+   */
   track(current: WritableSignal<OpenSession | null>): void {
+    if (this.open() === current) return;
     this.open.set(current);
     if (typeof window !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
@@ -84,21 +98,25 @@ export class AttentionService {
       },
       { injector: this.injector },
     );
+    effect(
+      () => {
+        if (typeof document === 'undefined') return;
+        const open = this.open()?.() ?? null;
+        this.setFavicon(open ? faviconStatus(open) : null);
+      },
+      { injector: this.injector },
+    );
   }
 
   private flag(kind: 'input' | 'done'): void {
     this.attention.set(kind);
     this.dirty.set(true);
-    if (typeof document === 'undefined') return;
-    this.badgeFavicon(kind);
   }
 
   private clear(): void {
     if (!this.dirty()) return;
     this.dirty.set(false);
     this.attention.set(null);
-    if (typeof document === 'undefined') return;
-    this.restoreFavicon();
   }
 
   private notify(title: string, body: string): void {
@@ -115,24 +133,21 @@ export class AttentionService {
     setTimeout(() => (this.notified = false), 30_000);
   }
 
-  private badgeFavicon(kind: 'input' | 'done'): void {
-    const link = document.querySelector<HTMLLinkElement>("link[rel~='icon']");
-    if (!link) return;
-    const color = kind === 'input' ? '#b06e00' : '#1d7a3e';
-    const canvas = document.createElement('canvas');
-    canvas.width = 32;
-    canvas.height = 32;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(16, 16, 14, 0, 2 * Math.PI);
-    ctx.fill();
-    link.href = canvas.toDataURL('image/png');
+  /** Swap the tab icon to a status variant, or back to the standard one. */
+  private setFavicon(status: FaviconStatus): void {
+    const links = document.querySelectorAll<HTMLLinkElement>("link[rel~='icon']");
+    for (const link of links) {
+      const ext = link.type === 'image/svg+xml' ? 'svg' : 'ico';
+      link.href = status === null ? `favicon.${ext}` : `favicon-${status}.${ext}`;
+    }
   }
+}
 
-  private restoreFavicon(): void {
-    const link = document.querySelector<HTMLLinkElement>("link[rel~='icon']");
-    if (link) link.href = this.baseFavicon;
-  }
+/** The variant an open session paints: attention and idle share the standard icon. */
+function faviconStatus(open: OpenSession): FaviconStatus {
+  if (open.model.pending().length > 0) return null;
+  const { activity, stopReason } = open.model.state();
+  if (activity === 'running') return 'busy';
+  if (activity === 'idle' && stopReason !== null && stopReason !== 'end_turn') return 'error';
+  return null;
 }

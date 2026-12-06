@@ -1,6 +1,6 @@
 # session/transcript
 
-The scrolling timeline of a session. `transcript.ts` decides what appears, in what order and how scrolling behaves; `entities/` holds one component per kind of thing that can appear. Every tool call is its own row — runs of consecutive calls are not grouped (`docs/decisions/tool-calls-not-grouped.md`).
+The scrolling timeline of a session. `transcript.ts` decides what appears, in what order and how scrolling behaves; `entities/` holds one component per kind of thing that can appear. Every tool call is its own row — runs of consecutive calls are not grouped (`docs/decisions/tool-calls-not-grouped.md`). A question the agent asks renders inline while it waits; answered, it is replaced by its green record (`entities/answer.ts`), a prompt landmark like the user's own messages (`docs/decisions/answered-requests.md`).
 
 The timeline is the model's ordered list of entity keys (`type:id`). An entity keeps the position of its first update; later updates change it in place, including re-opening a finished tool call. Streaming therefore touches one entity's signal and re-renders one component, not the transcript.
 

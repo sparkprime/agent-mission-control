@@ -20,6 +20,7 @@
  */
 import { inject, Injectable, signal, untracked } from '@angular/core';
 import type {
+  AnswerLine,
   ConfigOption,
   ContentBlock,
   PendingRequest,
@@ -579,17 +580,33 @@ export class SessionStore {
     open?.model.removePending(request.requestId);
   }
 
+  /**
+   * Answer an elicitation. `lines` is the answer's record for the timeline,
+   * built by the form as it builds the response (the questions next to what
+   * was chosen): null when the answer records nothing (URL mode's "Done"),
+   * empty when nothing was answered. See
+   * `docs/decisions/answered-requests.md`.
+   */
   respondElicitation(
     request: PendingRequest,
     action:
       | { action: 'accept'; content: Record<string, unknown> }
       | { action: 'decline' }
       | { action: 'cancel' },
+    lines: AnswerLine[] | null,
   ): void {
     if (request.kind !== 'elicitation') return;
     request.respond(action);
     const open = this.current();
     open?.model.removePending(request.requestId);
+    if (open && lines !== null && lines.length > 0) {
+      open.model.insertAnswer({
+        kind: 'answer',
+        id: String(request.requestId),
+        title: request.message,
+        lines,
+      });
+    }
   }
 
   // -- wiring -----------------------------------------------------------------

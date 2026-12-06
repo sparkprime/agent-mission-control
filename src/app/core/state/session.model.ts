@@ -15,6 +15,7 @@
  */
 import { computed, signal, type WritableSignal } from '@angular/core';
 import type {
+  AnswerEntity,
   ContentBlock,
   Entity,
   MessageEntity,
@@ -386,6 +387,32 @@ export class SessionModel {
     const entity = sig?.();
     if (entity && entity.kind === 'message' && entity.local) {
       sig!.set({ ...entity, queued });
+    }
+  }
+
+  // -- answered requests -------------------------------------------------------
+
+  /**
+   * Record a request this tab answered, as a timeline entity where the
+   * request stood. The agent does not replay answers, so the record is this
+   * model's own and dies with it (`docs/decisions/answered-requests.md`).
+   */
+  insertAnswer(answer: AnswerEntity): void {
+    const key = `answer:${answer.id}`;
+    if (this.replayEntities) {
+      // Buffered like any replayed entity: `publishReplay` turns it into a
+      // signal with the rest of the history.
+      this.replayEntities.set(key, answer);
+      if (!this.replayTimelineKeys.has(key)) {
+        this.replayTimelineKeys.add(key);
+        this.replayTimeline.push(key);
+      }
+      return;
+    }
+    this.entitySignals.set(key, signal<Entity>(answer));
+    if (!this.timelineKeys.has(key)) {
+      this.timelineKeys.add(key);
+      this.timeline.set([...this.timeline(), key]);
     }
   }
 

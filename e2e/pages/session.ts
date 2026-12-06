@@ -224,6 +224,12 @@ export class Transcript {
     return text === undefined ? base : base.filter({ hasText: text });
   }
 
+  /** The green record an answered question leaves, by its visible text. */
+  answer(text?: string | RegExp): Locator {
+    const base = this.page.locator('app-answer-entity');
+    return text === undefined ? base : base.filter({ hasText: text });
+  }
+
   get thoughts(): Locator {
     return this.page.locator('app-thought-entity .thought');
   }

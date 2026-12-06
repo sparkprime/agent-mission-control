@@ -9,7 +9,7 @@ plan-panel/  the agent's plan, just above the composer
 composer/    the input, attachments, send / stop, and the config bar
 ```
 
-`NewSessionPage` is the transient `/c/:connectionId/d/:cwd/new` route: it creates a session and redirects to its route. `attention.ts` is the hidden-tab signalling, tracked from `SessionPage`: it owns the favicon badge and notifications, and exposes the flag it keeps so `features/shell/title.ts` can prefix the document title.
+`NewSessionPage` is the transient `/c/:connectionId/d/:cwd/new` route: it creates a session and redirects to its route. `attention.ts`, tracked from `SessionPage`, owns the tab-strip signs: the favicon, a live status badge (green satellite while a turn runs, red when the last one stopped uncleanly, standard otherwise — see `docs/decisions/favicon-status.md`), and the hidden-tab attention flag, which it exposes so `features/shell/title.ts` can prefix the document title and a browser notification can carry it.
 
 Everything here reads one `SessionStore.current` (the session this tab shows) and calls back into the store; no component here owns session state. Which route opens what is `app.routes.ts`; the session's address — connection, working directory, session id — is the route, and `core/state/session.store.ts` opens it.
 
@@ -35,7 +35,7 @@ Almost nothing is shown before the agent confirms it. The exceptions:
 - A sent message appears at once as a local user entity (dimmed). When the agent queues it behind a running turn it also carries a "queued" badge. The store reconciles it with the agent's own copy of the message; where the agent never echoes one, the local copy stands.
 - A config change shows a pending spinner on the bar while the request is in flight; the displayed value changes only when the agent's answer arrives.
 
-A rename is deliberately not optimistic (see `header/`). A permission answer removes the card at once.
+A rename is deliberately not optimistic (see `header/`). A permission answer removes the card at once. An answered question is replaced by its green record in the timeline (`transcript/entities/answer.ts`), which shows the question next to the chosen answer and doubles as a prompt landmark.
 
 ## Drafts and leaving
 
