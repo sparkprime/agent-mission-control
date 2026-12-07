@@ -120,8 +120,17 @@ for (const profile of ['v2', 'v1'] as const) {
 
       // Opening the parent again replays the announcement, which is history:
       // the grandchild is nested as before but nothing confirms it is running.
+      // The parent itself is still delegating — its turn is in flight — and a
+      // reopened model starts from that truth: a v1 agent that cannot queue
+      // explains why its composer is closed for the duration.
       await project.sessionRow('Fix auth bug').click();
-      await expect(session.composer.textarea).toBeEnabled();
+      if (profile === 'v1') {
+        await expect(session.composer.disabledNote).toHaveText(
+          /cannot receive a prompt while it is working/,
+        );
+      } else {
+        await expect(session.composer.textarea).toBeEnabled();
+      }
       await openGrandchild();
       await expect(session.composer.stop).toHaveCount(0);
       await settled(page, agent);

@@ -181,6 +181,20 @@ export class SessionStore {
     // replayed or live, overwrite it.
     const cached = this.connections.cachedUsage(connection.id, sessionId);
     const model = new SessionModel(sessionId, cwd, cached);
+    // Seed the model with the connection's last known activity, so a session
+    // that was working when this tab navigated away opens as working, one
+    // that ended while away carries its stop reason, and one the connection
+    // cannot observe (v1 after a socket drop) opens honestly `unknown`.
+    // Whatever the agent re-reports overwrites it.
+    const knownActivity = connection.activityOf(sessionId);
+    if (knownActivity) {
+      model.apply({
+        t: 'activity',
+        state: knownActivity.state,
+        stopReason: knownActivity.stopReason,
+        background: knownActivity.background,
+      });
+    }
     const open: OpenSession = {
       connection,
       sessionId,
@@ -242,8 +256,10 @@ export class SessionStore {
       // is discarded first.
       connection.subagents.discardDescendantState(sessionId);
       if (caps.session.resumeWithReplay) {
-        // Until the response, subagent patches for this session are history.
+        // Until the response, subagent patches for this session are history,
+        // and so is anything the replay carries about its own activity.
         connection.subagents.beginReplay(sessionId);
+        connection.beginActivityReplay(sessionId);
         try {
           const result = await api.openWithReplay(sessionId, cwd);
           model.publishReplay();
@@ -252,13 +268,19 @@ export class SessionStore {
           this.reattachHeld(open);
         } finally {
           connection.subagents.endReplay(sessionId);
+          connection.endActivityReplay(sessionId);
         }
       } else if (caps.session.resume) {
-        const result = await api.resumeWithoutReplay(sessionId, cwd);
-        model.publishReplay();
-        if (result.configOptions) model.apply({ t: 'config', options: result.configOptions });
-        if (result.commands) model.apply({ t: 'commands', commands: result.commands });
-        this.reattachHeld(open);
+        connection.beginActivityReplay(sessionId);
+        try {
+          const result = await api.resumeWithoutReplay(sessionId, cwd);
+          model.publishReplay();
+          if (result.configOptions) model.apply({ t: 'config', options: result.configOptions });
+          if (result.commands) model.apply({ t: 'commands', commands: result.commands });
+          this.reattachHeld(open);
+        } finally {
+          connection.endActivityReplay(sessionId);
+        }
       } else {
         this.openError.set({ title: 'This agent cannot reopen sessions' });
       }
@@ -463,9 +485,16 @@ export class SessionStore {
       return;
     }
     this.sendError.set(null);
-    const running = open.model.state().activity !== 'idle';
-    const queued = running && (open.connection.capabilities()?.queuedPrompts ?? false);
-    if (running && !queued) {
+    // `unknown` is "cannot tell", not "working": blocking on it would
+    // disable the composer forever against an agent that never reports (a v1
+    // session re-attached mid-turn). A prompt sent into work the client
+    // cannot see is answered by the agent — queued or refused — which is
+    // recoverable in a way an eternally disabled composer is not.
+    const busy =
+      open.model.state().activity === 'running' ||
+      open.model.state().activity === 'requires_action';
+    const queued = busy && (open.connection.capabilities()?.queuedPrompts ?? false);
+    if (busy && !queued) {
       this.sendError.set('This agent cannot receive a prompt while it is working.');
       return;
     }
@@ -640,8 +669,12 @@ export class SessionStore {
         this.handleUserEcho(open, tagged.event);
         open.model.apply(tagged.event);
         if (tagged.event.t === 'usage') this.cacheUsage(open, tagged.event);
-        if (tagged.event.t === 'activity' && tagged.event.state === 'idle')
+        if (
+          tagged.event.t === 'activity' &&
+          (tagged.event.state === 'idle' || tagged.event.state === 'unknown')
+        ) {
           this.stopping.set(false);
+        }
       },
       onRequest: (request) => open.model.addPending(request),
       onRequestCancelled: (requestId) => {

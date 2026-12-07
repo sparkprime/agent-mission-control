@@ -32,11 +32,15 @@ restructure the SVGs, check `apple-touch-icon.png` by eye.
 
 ## Design notes
 
-- Palette: tile `#08130c`, orbit `#00e050`, planet `#124a2c` / limb `#27904f`, satellite and
+- Palette: tile `#08130c`, planet and orbit `#00e050` (one solid green, no limb), satellite and
   readout lines `#ffb454`. Green is the orbit and planet, amber is the tracked object and its data.
-- The satellite sits at the centre of the 64x64 grid; the orbit is a circle of radius 40 centred at
-  (3.7, 60.3), so the tangent at the satellite points south-east. The planet is concentric with it.
-- The readout lines (top right) are decorative and are expected to smudge at 16px.
+- The satellite sits at the centre of the 64x64 grid. The orbit is a zoomed-in arc, about 1/8 of a
+  circle of radius 115 whose centre lies to the south-west, so the tangent at the satellite points
+  south-east. The planet is concentric with the orbit (centre -49.3, 113.3, off the tile) with radius
+  96 (94 in the large icon), so only its curved upper-right edge shows in the bottom-left corner,
+  about 16 units (small icon) inside the orbit stroke.
+- The readout lines (top right) are drawn at full opacity in the satellite's colour, for contrast,
+  and are expected to smudge at 16px.
 - The status variants (`favicon-busy`, `favicon-error`) recolour the satellite and its
   readout lines together, the one amber motif, so a running or uncleanly stopped session
   keeps its logo and changes one element. Busy is the orbit green so motion matches the

@@ -20,12 +20,17 @@
  * terminal capability, so terminal output arrives as text in a tool call's
  * content or raw output.
  *
- * **What a v1 client cannot know.** v1 has no notification for whether a
- * session is busy, so `activity` is synthesised from what this adapter itself
- * sees: a prompt it sent, a permission request it was asked. A session that was
- * already running when the client attached (a second tab, a reload, a
- * reconnect) reads as idle until it happens to emit an update. v2's
- * `state_update` fixes this, and nothing here can.
+ * **What a v1 client can and cannot know.** v1 has no notification for
+ * whether a session is busy, so `activity` is synthesised from what this
+ * adapter itself sees: `running` for a prompt it sent until the response ends
+ * the turn, `requires_action` while a permission it was asked is pending. A
+ * prompt whose request dies with the socket reports `unknown` — the turn may
+ * still be running on the agent, and v1 has no way to ask; an agent-side
+ * error never started a turn, so there it is `idle`. Beyond that, a session
+ * that was already running when the client attached (a second tab, a reload,
+ * a reconnect) is the state layer's to infer from live updates
+ * (`core/state/connection-runtime.ts`); v2's `state_update` is the protocol's
+ * own answer.
  *
  * Whether an agent echoes the user's own prompt back as `user_message_chunk`
  * during a live turn varies by agent; this adapter emits an echo like any
@@ -43,7 +48,7 @@ import type {
   ToolCallContent,
 } from '../model/types';
 import type { RpcPeer } from '../transport/rpc-peer';
-import type { JsonRpcId } from '../transport/wire';
+import { RpcError, type JsonRpcId } from '../transport/wire';
 import {
   BaseAdapter,
   makeElicitationRequest,
@@ -697,21 +702,28 @@ export class V1Adapter extends BaseAdapter {
       },
       prompt: async (sessionId, content) => {
         // The response marks the end of the turn, so `activity` is `running`
-        // from here until it settles. `idle` is emitted however the request
-        // ends. If the socket dropped, the turn may still be running on the
-        // agent; stopReason `error` is the best this adapter can say.
+        // from here until it settles. A turn that ends reports `idle` with
+        // its stop reason. A request that dies with the socket reports
+        // `unknown` — the turn may still be running on the agent, and v1
+        // has no way to ask — while an agent-side error never started a
+        // turn, so there it is `idle`.
         this.turnInFlight.add(sessionId);
         this.emit(sessionId, { t: 'activity', state: 'running' });
-        let stopReason = 'error';
         try {
           const res = asObject(
             await peer.request('session/prompt', { sessionId, prompt: content }, { timeoutMs: 0 }),
           );
-          stopReason = asString(res?.stopReason) ?? 'end_turn';
-          return { stopReason };
-        } finally {
           this.turnInFlight.delete(sessionId);
+          const stopReason = asString(res?.stopReason) ?? 'end_turn';
           this.emit(sessionId, { t: 'activity', state: 'idle', stopReason });
+          return { stopReason };
+        } catch (err) {
+          this.turnInFlight.delete(sessionId);
+          this.emit(sessionId, {
+            t: 'activity',
+            state: err instanceof RpcError && err.fatal ? 'unknown' : 'idle',
+          });
+          throw err;
         }
       },
       cancel: (sessionId) => peer.notify('session/cancel', { sessionId }),

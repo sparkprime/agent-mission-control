@@ -390,7 +390,10 @@ export class Composer {
     if (assoc) {
       return assoc.state ? assoc.state.state !== 'idle' : activity !== 'idle';
     }
-    return activity !== 'idle';
+    // `unknown` reads as not working: the Stop button needs work the client
+    // can observe, and the composer must not stay disabled against an agent
+    // that never reports (see `SessionStore.prompt`).
+    return activity === 'running' || activity === 'requires_action';
   });
   readonly commands = computed(() => this.model().state().commands);
 

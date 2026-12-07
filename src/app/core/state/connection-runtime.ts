@@ -6,8 +6,11 @@
  */
 import { computed, signal, type Signal } from '@angular/core';
 import type {
+  ActivityState,
   AuthMethod,
+  BackgroundItem,
   PendingRequest,
+  SessionEvent,
   SessionSummary,
   TaggedSessionEvent,
 } from '../acp/model/types';
@@ -82,6 +85,17 @@ export interface SessionSubscription {
 const BACKOFF_BASE_MS = 1000;
 const BACKOFF_CAP_MS = 30_000;
 const MAX_CONSECUTIVE_FAILURES = 8;
+/**
+ * How long silence may outlast the last evidence of work before an inferred
+ * `running` demotes to `unknown`.
+ */
+const EVIDENCE_DECAY_MS = 5 * 60_000;
+/**
+ * The same window while the newest observed tool call was still non-terminal:
+ * a tool can legitimately run quietly for a long time, so the live call buys
+ * a longer leash.
+ */
+const TOOL_DECAY_MS = 15 * 60_000;
 
 /**
  * One configured connection: its socket and negotiated adapter (while
@@ -105,6 +119,12 @@ const MAX_CONSECUTIVE_FAILURES = 8;
  * ones a discarded view was still showing, are held here until a view opens
  * the session and takes them back. The agent is blocked on each one the whole
  * time; it can also withdraw one, which prunes it here.
+ *
+ * A session's activity is owned here too, not by the view showing it: the
+ * last reported or inferred state per session, so the rail can mark a session
+ * that keeps working while no view shows it, and a reopened model can start
+ * from the truth instead of a default. See {@link SessionActivity} and
+ * `docs/decisions/runtime-owned-activity.md`.
  */
 export class ConnectionRuntime {
   readonly id: string;
@@ -123,6 +143,12 @@ export class ConnectionRuntime {
    * on success and teardown; read by `certificateTrustLink`.
    */
   readonly ticketFailure = signal<TicketFailure | null>(null);
+  /**
+   * Version of `sessionActivity` and `heldRequests`: bumped whenever either
+   * changes, so reactive readers (the rail's running and needs-input marks)
+   * re-read through `activityOf` and `hasHeldRequests`.
+   */
+  readonly activityRevision = signal(0);
 
   private configInternal: PersistedConnection;
   /** The current persisted config; kept fresh by `applyConfig`. */
@@ -149,6 +175,20 @@ export class ConnectionRuntime {
    * fail on the agent's side without an answer from here.
    */
   private readonly heldRequests = new Map<string, PendingRequest[]>();
+  /**
+   * The last known foreground activity per session — reported (v2
+   * `state_update`, v1's synthesised prompt and permission reports) or
+   * inferred from live work evidence — surviving view switches for as long
+   * as the connection lives. Never persisted. Bumped on
+   * `activityRevision`; read through `activityOf`.
+   */
+  private readonly sessionActivity = new Map<string, SessionActivity>();
+  /** Sessions whose open is in flight: replaying history, not live. */
+  private readonly activityReplays = new Set<string>();
+  /** Bracketed sessions whose replay already ended (`replayComplete` seen). */
+  private readonly activityReplayBoundaries = new Set<string>();
+  /** Pending demotion timers for inferred `running` entries. */
+  private readonly decayTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly reconnectedCbs: (() => void)[] = [];
   /** Set once the first `connect()` completes; later connects are reconnects. */
   private hasConnectedOnce = false;
@@ -347,6 +387,7 @@ export class ConnectionRuntime {
     const sub = this.sessionSubs.get(event.sessionId);
     if (sub) sub.onEvent(event);
     if (event.event.t === 'info') this.applyInfoUpdate(event.sessionId, event.event);
+    else this.applyActivityEvent(event.sessionId, event.event, sub);
     this.subagents.observe(event, sub !== undefined);
   }
 
@@ -359,6 +400,7 @@ export class ConnectionRuntime {
     const held = this.heldRequests.get(request.sessionId) ?? [];
     held.push(request);
     this.heldRequests.set(request.sessionId, held);
+    this.activityRevision.update((v) => v + 1);
   }
 
   /** Keep requests a discarded view was still showing, so the next view that
@@ -369,6 +411,7 @@ export class ConnectionRuntime {
       if (!held.includes(request)) held.push(request);
       this.heldRequests.set(request.sessionId, held);
     }
+    this.activityRevision.update((v) => v + 1);
   }
 
   /**
@@ -378,12 +421,14 @@ export class ConnectionRuntime {
   takeHeldRequests(sessionId: string): PendingRequest[] {
     const held = this.heldRequests.get(sessionId);
     this.heldRequests.delete(sessionId);
+    this.activityRevision.update((v) => v + 1);
     return held ?? [];
   }
 
   /** Forget a session's held requests: the session is going away. */
   dropHeldRequests(sessionId: string): void {
     this.heldRequests.delete(sessionId);
+    this.activityRevision.update((v) => v + 1);
   }
 
   private pruneHeld(matches: (request: PendingRequest) => boolean): void {
@@ -392,7 +437,199 @@ export class ConnectionRuntime {
       if (kept.length === held.length) continue;
       if (kept.length === 0) this.heldRequests.delete(sessionId);
       else this.heldRequests.set(sessionId, kept);
+      this.activityRevision.update((v) => v + 1);
     }
+  }
+
+  // -- session activity ------------------------------------------------------
+
+  /**
+   * The last known foreground activity of a session on this connection,
+   * whether a view shows it or not. Reactive: reads `activityRevision`, so
+   * template readers re-render when it changes. Null when the connection has
+   * never heard anything about the session.
+   */
+  activityOf(sessionId: string): SessionActivity | null {
+    this.activityRevision();
+    return this.sessionActivity.get(sessionId) ?? null;
+  }
+
+  /** Whether the agent is waiting on a request no view shows. Reactive. */
+  hasHeldRequests(sessionId: string): boolean {
+    this.activityRevision();
+    return (this.heldRequests.get(sessionId)?.length ?? 0) > 0;
+  }
+
+  /**
+   * Bracket a session's history replay: while set, replayed `activity` is
+   * history (not recorded) and content events are not evidence. A
+   * `replayComplete` inside the bracket ends the history part: everything
+   * after the boundary is live again, so a v2 agent's post-replay snapshot is
+   * recorded. `endActivityReplay` closes the bracket however the replay went.
+   */
+  beginActivityReplay(sessionId: string): void {
+    this.activityReplays.add(sessionId);
+    this.activityReplayBoundaries.delete(sessionId);
+  }
+
+  endActivityReplay(sessionId: string): void {
+    this.activityReplays.delete(sessionId);
+    this.activityReplayBoundaries.delete(sessionId);
+  }
+
+  /**
+   * Everything a dispatch does with a session's activity beyond handing the
+   * event to a subscribed view. Reports are recorded whether or not a view
+   * shows the session, so they survive navigation; live work evidence
+   * upgrades a session the connection cannot otherwise see — v1 reports no
+   * state at all — to inferred `running`, which decays to `unknown` when
+   * the evidence goes quiet.
+   */
+  private applyActivityEvent(
+    sessionId: string,
+    event: SessionEvent,
+    sub: SessionSubscription | undefined,
+  ): void {
+    if (event.t === 'replayComplete') {
+      if (this.activityReplays.has(sessionId)) this.activityReplayBoundaries.add(sessionId);
+      return;
+    }
+    if (event.t === 'activity') {
+      // History replay carries past states; only what arrives after the
+      // replay's boundary describes now.
+      if (this.activityReplays.has(sessionId) && !this.activityReplayBoundaries.has(sessionId)) {
+        return;
+      }
+      this.recordActivity(sessionId, {
+        state: event.state,
+        stopReason: event.stopReason,
+        background: event.background,
+      });
+      return;
+    }
+    // A child session's history replays with its parent's load, so a
+    // bracketed ancestor gates the child's evidence too.
+    if (this.isActivityReplaying(sessionId)) return;
+
+    if (!isWorkEvidence(event)) {
+      // A non-evidence event re-checks the decay without its timer: the
+      // window may have lapsed while nothing arrived.
+      this.demoteStaleInferred(sessionId, sub);
+      return;
+    }
+    const current = this.sessionActivity.get(sessionId);
+    if (current?.inferred && current.state === 'running') {
+      this.refreshInferred(sessionId, event, current);
+      return;
+    }
+    // A reported `running` or `requires_action` needs no inference, and
+    // `idle` with live content is background work on an agent that reports
+    // foreground state — not this session's foreground work.
+    if (current && current.state !== 'unknown') return;
+    // No knowledge at all, or `unknown`, and the agent is verifiably doing
+    // work right now: `running`, inferred rather than reported.
+    const entry: SessionActivity = {
+      state: 'running',
+      inferred: true,
+      evidenceAt: Date.now(),
+    };
+    if (event.t === 'tool' && event.patch.status != null) {
+      entry.toolLive = isNonTerminalToolStatus(event.patch.status);
+    }
+    this.sessionActivity.set(sessionId, entry);
+    this.activityRevision.update((v) => v + 1);
+    this.scheduleActivityDecay(sessionId);
+    sub?.onEvent({ sessionId, event: { t: 'activity', state: 'running' } });
+  }
+
+  /** A reported state replaces everything inferred; reported states never decay. */
+  private recordActivity(
+    sessionId: string,
+    snapshot: { state: ActivityState; stopReason?: string; background?: BackgroundItem[] },
+  ): void {
+    this.clearActivityDecay(sessionId);
+    this.sessionActivity.set(sessionId, {
+      state: snapshot.state,
+      stopReason: snapshot.stopReason,
+      background: snapshot.background,
+    });
+    this.activityRevision.update((v) => v + 1);
+  }
+
+  /** Live work evidence keeps an inferred `running` fresh, and a live tool
+   * call extends how long silence may last. */
+  private refreshInferred(sessionId: string, event: SessionEvent, entry: SessionActivity): void {
+    entry.evidenceAt = Date.now();
+    if (event.t === 'tool' && event.patch.status != null) {
+      entry.toolLive = isNonTerminalToolStatus(event.patch.status);
+    }
+    this.scheduleActivityDecay(sessionId);
+  }
+
+  /** Schedule the demotion of an inferred `running` whose evidence went quiet. */
+  private scheduleActivityDecay(sessionId: string): void {
+    this.clearActivityDecay(sessionId);
+    const entry = this.sessionActivity.get(sessionId);
+    if (!entry?.inferred || entry.state !== 'running' || entry.evidenceAt === undefined) return;
+    const remaining = entry.evidenceAt + inferredDecayMs(entry) - Date.now();
+    const timer = setTimeout(() => {
+      this.decayTimers.delete(sessionId);
+      this.demoteStaleInferred(sessionId, this.sessionSubs.get(sessionId));
+    }, Math.max(remaining, 0));
+    this.decayTimers.set(sessionId, timer);
+  }
+
+  private clearActivityDecay(sessionId: string): void {
+    const timer = this.decayTimers.get(sessionId);
+    if (timer) clearTimeout(timer);
+    this.decayTimers.delete(sessionId);
+  }
+
+  /**
+   * Demote an inferred `running` whose silence outlasted its evidence
+   * window: the honest state is `unknown`, never `idle` — nothing observed
+   * says the work ended. Runs on the timer and again on any non-evidence
+   * event, so a reader re-checks even without the timer firing.
+   */
+  private demoteStaleInferred(sessionId: string, sub: SessionSubscription | undefined): void {
+    const entry = this.sessionActivity.get(sessionId);
+    if (!entry?.inferred || entry.state !== 'running' || entry.evidenceAt === undefined) return;
+    if (Date.now() - entry.evidenceAt < inferredDecayMs(entry)) return;
+    this.clearActivityDecay(sessionId);
+    this.sessionActivity.set(sessionId, { state: 'unknown' });
+    this.activityRevision.update((v) => v + 1);
+    sub?.onEvent({ sessionId, event: { t: 'activity', state: 'unknown' } });
+  }
+
+  /**
+   * The socket is gone, so whether a session is working stopped being
+   * observable: working and waiting sessions become `unknown` — the turn may
+   * or may not survive on the agent, and v1 cannot ask. `idle` stays
+   * `idle`: nothing was happening, and an end reason stays with it.
+   */
+  private demoteUnobservableActivity(): void {
+    for (const timer of this.decayTimers.values()) clearTimeout(timer);
+    this.decayTimers.clear();
+    let changed = false;
+    for (const [sessionId, entry] of this.sessionActivity) {
+      if (entry.state === 'running' || entry.state === 'requires_action') {
+        this.sessionActivity.set(sessionId, { state: 'unknown' });
+        changed = true;
+      }
+    }
+    if (changed) this.activityRevision.update((v) => v + 1);
+  }
+
+  /** A session replays while it or any of its ancestor sessions does. */
+  private isActivityReplaying(sessionId: string): boolean {
+    let id: string | undefined = sessionId;
+    const seen = new Set<string>();
+    while (id !== undefined && !seen.has(id)) {
+      seen.add(id);
+      if (this.activityReplays.has(id)) return true;
+      id = this.subagents.associations().get(id)?.parentSessionId ?? undefined;
+    }
+    return false;
   }
 
   private applyInfoUpdate(
@@ -466,6 +703,8 @@ export class ConnectionRuntime {
     this.ticketFailure.set(null);
     this.subagents.clearReplays();
     this.heldRequests.clear();
+    this.demoteUnobservableActivity();
+    this.activityRevision.update((v) => v + 1);
     const adapter = this.adapterInternal();
     this.adapterInternal.set(null);
     if (adapter) adapter.dispose();
@@ -653,4 +892,58 @@ export class ConnectionRuntime {
     this.subagents.dispose();
     this.teardownAdapter();
   }
+}
+
+/**
+ * The last known foreground activity of one session on this connection.
+ * Reported entries stay until another report replaces them; inferred ones
+ * (`inferred`) carry the decay bookkeeping. Not persisted: a new connection
+ * starts with no knowledge, and v2 agents report the truth on resume.
+ */
+export interface SessionActivity {
+  state: ActivityState;
+  /** Present when the report ended foreground work (an `idle`). */
+  stopReason?: string;
+  background?: BackgroundItem[];
+  /** True when `running` was inferred from live work evidence, not reported. */
+  inferred?: boolean;
+  /** When the last evidence arrived (epoch ms); drives the inferred decay. */
+  evidenceAt?: number;
+  /** The newest observed tool call was still non-terminal at the last evidence. */
+  toolLive?: boolean;
+}
+
+/**
+ * Events an agent emits only while work runs: content and actions, not
+ * metadata. A usage or title update does not qualify — agents emit both
+ * exactly when a turn ends, so reading either as work would show a spinner
+ * precisely when the work stopped.
+ */
+function isWorkEvidence(event: SessionEvent): boolean {
+  switch (event.t) {
+    case 'message':
+    case 'tool':
+    case 'toolContentChunk':
+    case 'terminal':
+    case 'terminalOutput':
+    case 'plan':
+    case 'planRemoved':
+    case 'compaction':
+    case 'compactionSummary':
+    case 'sessionMessage':
+      return true;
+    default:
+      return false;
+  }
+}
+
+function isNonTerminalToolStatus(status: string): boolean {
+  return status === 'pending' || status === 'in_progress' || status === 'paused';
+}
+
+/** How long an inferred `running` may stay quiet: longer while the newest
+ * observed tool call was still live, since a tool can run quietly for a long
+ * time. */
+function inferredDecayMs(entry: SessionActivity): number {
+  return entry.toolLive ? TOOL_DECAY_MS : EVIDENCE_DECAY_MS;
 }

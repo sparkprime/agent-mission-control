@@ -340,14 +340,32 @@ class RailProject {
     return !!open && open.connection.id === this.runtime().id && open.cwd === this.project().cwd;
   }
 
+  /**
+   * The open session reads its own model; every other row reads the
+   * connection's last known activity, so a session that keeps working while
+   * no view shows it keeps its spinner.
+   */
   running(sessionId: string): boolean {
     const open = this.sessionStore.current();
-    return !!open && open.sessionId === sessionId && open.model.state().activity === 'running';
+    if (open && open.connection.id === this.runtime().id && open.sessionId === sessionId) {
+      return open.model.state().activity === 'running';
+    }
+    return this.runtime().activityOf(sessionId)?.state === 'running';
   }
 
+  /**
+   * The open session reads its pending requests; every other row reads the
+   * requests its connection holds for it plus a reported `requires_action`.
+   */
   needsInput(sessionId: string): boolean {
     const open = this.sessionStore.current();
-    return !!open && open.sessionId === sessionId && open.model.pending().length > 0;
+    if (open && open.connection.id === this.runtime().id && open.sessionId === sessionId) {
+      return open.model.pending().length > 0;
+    }
+    return (
+      this.runtime().hasHeldRequests(sessionId) ||
+      this.runtime().activityOf(sessionId)?.state === 'requires_action'
+    );
   }
 
   /** The association's reported state wins; the open session's own state is the fallback. */

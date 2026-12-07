@@ -34,6 +34,10 @@ When the socket drops, the runtime moves to `reconnecting` and the open session 
 
 There are two cases, both reconciled when the agent answers: the user message just sent, and a config option when the response omits the new list. Everything else shows only what the agent has reported. A failed rename, for example, changes nothing.
 
+## Session activity
+
+`ConnectionRuntime` keeps the last known foreground activity per session — v2 `state_update` reports, v1's synthesised prompt and permission reports, and inferences from live work evidence where v1 leaves a session unknowable (`SessionActivity` in `connection-runtime.ts`). The rail reads it for sessions no view shows, and `SessionStore.open` seeds a new model from it, so a session that was working when this tab navigated away reopens as working, and one that ended while away carries its stop reason. A replay bracket keeps the history a load replays out of the record; a v2 agent's post-replay snapshot is where the truth arrives. Inferred `running` decays to `unknown` when the evidence goes quiet, and a socket drop turns every working session `unknown`. `unknown` never blocks the composer (`docs/decisions/runtime-owned-activity.md`).
+
 ## Subagents
 
 An agent can mark a session as a child of another. `subagent-registry.ts` holds what the connection knows about that, the project index nests children under parents, and `SessionStore` makes them read-only. The registry header has the model and its caveats.
