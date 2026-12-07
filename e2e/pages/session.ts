@@ -180,6 +180,16 @@ export class SessionPage {
     return this.page.locator('app-session-header .cost-label');
   }
 
+  /** The running-work strip under the transcript; empty when nothing runs. */
+  get workStrip(): Locator {
+    return this.page.locator('app-work-strip .work-strip');
+  }
+
+  /** One strip chip, by the label it shows. */
+  workStripItem(label: string | RegExp): Locator {
+    return this.page.locator('app-work-strip .strip-item').filter({ hasText: label });
+  }
+
   get banner(): Locator {
     return this.page.locator('.banner');
   }
@@ -253,6 +263,26 @@ export class Transcript {
 
   toolCallRow(title: string): Locator {
     return this.page.locator('app-tool-call .tool-row').filter({ hasText: title });
+  }
+
+  /** The elapsed on a call's row: ticks while it runs, frozen once it ends. */
+  toolCallTime(title: string): Locator {
+    return this.toolCall(title).locator('.tool-time');
+  }
+
+  /** The spinner on a call's row: present only while it is confirmed running. */
+  toolCallSpinner(title: string): Locator {
+    return this.toolCall(title).locator('.spinner');
+  }
+
+  /** The "no end reported" marker on a call's row, in place of the spinner. */
+  toolCallUnconfirmed(title: string): Locator {
+    return this.toolCall(title).locator('.st-unconfirmed');
+  }
+
+  /** The same marker on a terminal's card. */
+  get terminalUnconfirmed(): Locator {
+    return this.page.locator('app-terminal-entity .st-unconfirmed');
   }
 
   get terminal(): Locator {

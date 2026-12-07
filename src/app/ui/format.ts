@@ -91,7 +91,31 @@ export function formatCost(cost: Cost | null | undefined): string {
 
 /** Seconds elapsed while observed live, or null for replayed history. */
 export function toolDuration(tool: ToolCallEntity): number | null {
-  if (tool.endedAt === undefined) return null;
-  if (tool.firstSeen === null || tool.endedAt === null) return null;
-  return Math.max(0, tool.endedAt - tool.firstSeen) / 1000;
+  return observedDuration(tool.firstSeen, tool.endedAt);
+}
+
+/**
+ * Seconds between two client-observed stamps — the frozen duration of an
+ * entity whose end arrived live. Null when either end was never observed:
+ * replayed history has neither.
+ */
+export function observedDuration(
+  firstSeen: number | null,
+  endedAt: number | null | undefined,
+): number | null {
+  if (endedAt === undefined || endedAt === null || firstSeen === null) return null;
+  return Math.max(0, endedAt - firstSeen) / 1000;
+}
+
+/**
+ * Seconds since an entity was first observed live, for the ticking display on
+ * one still running: `now − firstSeen`, re-read each second from the shared
+ * clock (`ui/live-clock.ts`). Null when the entity was never observed live —
+ * replayed history, which has no durations to show, the same honesty
+ * `toolDuration` keeps. A finished entity's duration comes from `toolDuration`,
+ * not from this.
+ */
+export function elapsedSeconds(firstSeen: number | null, now: number): number | null {
+  if (firstSeen === null) return null;
+  return Math.max(0, now - firstSeen) / 1000;
 }

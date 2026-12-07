@@ -2,6 +2,11 @@
  * Terminals and compactions, the two smaller entity kinds. Terminal `output`
  * is replaced by a patch and appended to by `terminalOutput`; a compaction's
  * summary accumulates from `compactionSummary` events.
+ *
+ * Terminals carry the same client-side timing tool calls do (`live` stamps
+ * `firstSeen`, an exit observed live stamps `endedAt`), and a live event
+ * clears `unconfirmedAt`: see `reducers/tool.ts` and
+ * `docs/decisions/unreported-ends.md`.
  */
 import type {
   CompactionEntity,
@@ -13,13 +18,16 @@ import type {
 export function reduceTerminal(
   terminal: TerminalEntity | undefined,
   event: SessionEvent,
+  live = false,
 ): TerminalEntity | undefined {
   if (event.t === 'terminal') {
-    return applyTerminalPatch(terminal, event.id, event.patch);
+    return applyTerminalPatch(terminal, event.id, event.patch, live);
   }
   if (event.t === 'terminalOutput') {
-    const base = ensureTerminal(terminal, event.id);
-    return { ...base, output: base.output + event.text };
+    const base = ensureTerminal(terminal, event.id, live);
+    const next: TerminalEntity = { ...base, output: base.output + event.text };
+    if (live) next.unconfirmedAt = null;
+    return next;
   }
   return terminal;
 }
@@ -28,22 +36,32 @@ function applyTerminalPatch(
   terminal: TerminalEntity | undefined,
   id: string,
   patch: TerminalPatch,
+  live: boolean,
 ): TerminalEntity {
-  const base = ensureTerminal(terminal, id);
-  const next = { ...base };
+  const base = ensureTerminal(terminal, id, live);
+  const next: TerminalEntity = { ...base };
   if (patch.command !== undefined) next.command = patch.command;
   if (patch.cwd !== undefined) next.cwd = patch.cwd;
   if (patch.output !== undefined) next.output = patch.output ?? '';
-  if (patch.exited !== undefined) next.exited = patch.exited;
   if (patch.exitCode !== undefined) next.exitCode = patch.exitCode;
   if (patch.exitSignal !== undefined) next.exitSignal = patch.exitSignal;
+  if (patch.exited !== undefined) next.exited = patch.exited;
   if (patch.cols !== undefined) next.cols = patch.cols;
   if (patch.rows !== undefined) next.rows = patch.rows;
   if (patch.cancellable === true) next.cancellable = true;
+  if (live) {
+    next.unconfirmedAt = null;
+    // Duration needs both ends observed live, as on a tool call.
+    if (patch.exited === true && !base.exited) next.endedAt = Date.now();
+  }
   return next;
 }
 
-function ensureTerminal(terminal: TerminalEntity | undefined, id: string): TerminalEntity {
+function ensureTerminal(
+  terminal: TerminalEntity | undefined,
+  id: string,
+  live: boolean,
+): TerminalEntity {
   return (
     terminal ?? {
       kind: 'terminal',
@@ -57,6 +75,9 @@ function ensureTerminal(terminal: TerminalEntity | undefined, id: string): Termi
       cols: null,
       rows: null,
       cancellable: false,
+      firstSeen: live ? Date.now() : null,
+      unconfirmedAt: null,
+      live,
     }
   );
 }

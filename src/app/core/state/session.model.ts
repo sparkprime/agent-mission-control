@@ -8,6 +8,13 @@
  * live: one event writes one signal. A model is never rewound: a reopen builds
  * a new one.
  *
+ * The model also holds the one belief the reducers cannot: that a running
+ * entity is still running. `reconcileActivity` ends the belief at an `idle`
+ * report that does not list the entity as background work, `publishReplay`
+ * marks what a replay leaves unfinished, `markDisconnected` marks everything
+ * on socket loss, and any live update clears it. The rule and its
+ * presentation are `docs/decisions/unreported-ends.md`.
+ *
  * A model may start from a cached usage report (the constructor's seed, from
  * the shared document): every usage report the agent sends — replayed or live
  * — overwrites it, so the seed is only a floor, for agents that never replay
@@ -26,6 +33,7 @@ import type {
   SubagentEntity,
   Usage,
 } from '../acp/model/types';
+import { isRunningEntity } from '../acp/model/types';
 import type { CompactionEntity, TerminalEntity, ToolCallEntity } from '../acp/model/types';
 import { keyForEvent } from './reducers/timeline';
 import { reduceMessage } from './reducers/message';
@@ -110,10 +118,13 @@ export class SessionModel {
   publishReplay(): void {
     if (this.replayEntities) {
       for (const [key, entity] of this.replayEntities) {
-        if (entity.kind === 'message') {
-          this.entitySignals.set(key, signal<Entity>({ ...entity, streaming: false }));
+        // A replay can end mid-story, on a call or terminal the agent never
+        // reported finished: marked, not spun (`docs/decisions/unreported-ends.md`).
+        const replayed = unconfirmIfRunning(entity);
+        if (replayed.kind === 'message') {
+          this.entitySignals.set(key, signal<Entity>({ ...replayed, streaming: false }));
         } else {
-          this.entitySignals.set(key, signal<Entity>(entity));
+          this.entitySignals.set(key, signal<Entity>(replayed));
         }
       }
       this.timeline.set(this.replayTimeline);
@@ -211,6 +222,7 @@ export class SessionModel {
         const next = reduceSessionState(this.state(), event);
         this.state.set(next);
         if (event.state === 'idle') this.finalizeStreamingMessages();
+        this.reconcileActivity(event);
         return;
       }
       default: {
@@ -233,7 +245,7 @@ export class SessionModel {
         return reduceTool(current as ToolCallEntity | undefined, event, live);
       case 'terminal':
       case 'terminalOutput':
-        return reduceTerminal(current as TerminalEntity | undefined, event);
+        return reduceTerminal(current as TerminalEntity | undefined, event, live);
       case 'compaction':
       case 'compactionSummary':
         return reduceCompaction(current as CompactionEntity | undefined, event);
@@ -381,6 +393,54 @@ export class SessionModel {
     this.timeline.set(this.timeline().map((k) => (k === oldKey ? newKey : k)));
   }
 
+  /**
+   * The socket is gone: nothing the agent said still holds, and no end will be
+   * reported while it is down. Every entity this model believed was running
+   * is marked unconfirmed, without inventing an outcome — the same rule the
+   * subagent registry applies to its associations on connection loss. A
+   * reconnect builds a new model, and live work in this one clears the marks.
+   */
+  markDisconnected(): void {
+    this.phase.set('disconnected');
+    const now = Date.now();
+    for (const sig of this.entitySignals.values()) {
+      const entity = sig();
+      if (isRunningEntity(entity) && (entity.unconfirmedAt ?? null) === null) {
+        sig.set({ ...entity, unconfirmedAt: now });
+      }
+    }
+  }
+
+  /**
+   * An activity report is the agent speaking about its own work, and the one
+   * place this client checks its belief that an entity is still running
+   * (`docs/decisions/unreported-ends.md`):
+   *
+   * - `idle` ends the belief in anything the report does not list as
+   *   background work: no end is coming for it. v1's synthesised idle always
+   *   reports `background: []` — a v1 turn is request-scoped, so when the
+   *   prompt response arrives, nothing of that turn can still be running.
+   * - Any report that lists background work re-confirms the entities it
+   *   names: one marked earlier goes back to running, until a boundary or a
+   *   live update says otherwise again.
+   */
+  private reconcileActivity(event: Extract<SessionEvent, { t: 'activity' }>): void {
+    if (event.background === undefined) return;
+    const keep = new Set(event.background.map((b) => b.id));
+    const marking = event.state === 'idle';
+    const now = Date.now();
+    for (const sig of this.entitySignals.values()) {
+      const entity = sig();
+      if (!isRunningEntity(entity)) continue;
+      const unconfirmed = entity.unconfirmedAt ?? null;
+      if (marking && !keep.has(entity.id) && unconfirmed === null) {
+        sig.set({ ...entity, unconfirmedAt: now });
+      } else if (keep.has(entity.id) && unconfirmed !== null) {
+        sig.set({ ...entity, unconfirmedAt: null });
+      }
+    }
+  }
+
   /** Mark the local message as queued behind a running turn. */
   setQueued(localId: string, queued: boolean): void {
     const sig = this.entitySignals.get(`message:user:${localId}`);
@@ -438,6 +498,14 @@ export class SessionModel {
   sessionInfo(): SessionInfo {
     return this.state().info;
   }
+}
+
+/**
+ * Stamps a replayed entity the agent left unfinished as unconfirmed, so a
+ * history that stops mid-call does not render as one still running.
+ */
+function unconfirmIfRunning(entity: Entity): Entity {
+  return isRunningEntity(entity) ? { ...entity, unconfirmedAt: Date.now() } : entity;
 }
 
 /** Merges a subagent patch into its card in the parent's transcript. */

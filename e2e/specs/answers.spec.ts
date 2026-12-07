@@ -6,7 +6,7 @@ import type { Profile } from '../fake-agent/wire';
 
 /**
  * The green record an answered question leaves in the timeline
- * (`transcript/entities/answer.ts`): the question next to the chosen answer —
+ * (`transcript/entities/answer.ts`): the question above the chosen answer —
  * never the options — placed where the form stood, a prompt landmark like the
  * user's own messages, and client-side only: lost on reload, because no agent
  * replays an answer (`docs/decisions/answered-requests.md`).
@@ -30,7 +30,7 @@ for (const profile of PROFILES) {
       await session.elicitation.choice('Vitest').click();
       await session.elicitation.field('coverage').check();
       await session.elicitation.accept.click();
-      // The headline it was asked under, and each question beside its answer.
+      // The headline it was asked under, and each question above its answer.
       const record = transcript.answer();
       await expect(record).toHaveCount(1);
       await expect(record).toContainText('Which test framework should the scaffold use?');

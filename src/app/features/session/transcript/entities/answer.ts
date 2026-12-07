@@ -1,7 +1,7 @@
 /**
  * The green record an answered question leaves in the timeline, where the
  * form stood: the headline the request was asked under, and each question
- * next to the chosen answer — never the options, which are the form's. The
+ * above the chosen answer — never the options, which are the form's. The
  * answer is the user's own words, so the record wears the message band's
  * colours, and the transcript wraps it in `.entity.prompt`: previous / next
  * (Alt+Up / Alt+Down) step onto it as onto one of the user's messages.
@@ -47,7 +47,7 @@ import { Icon } from '../../../../ui/icon';
       border: 1px solid var(--accent-border);
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 8px;
     }
     .answer-head {
       display: flex;
@@ -60,7 +60,13 @@ import { Icon } from '../../../../ui/icon';
       color: var(--text);
     }
     .answer-line {
-      margin: 0;
+      /* Each pair reads top to bottom, the muted question above its answer,
+         aligned with the title text: past the 13px icon plus the head's 8px
+         gap. */
+      margin: 0 0 0 21px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
       line-height: 1.5;
     }
     .answer-q {

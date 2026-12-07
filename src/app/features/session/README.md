@@ -5,6 +5,7 @@ The main pane when a session is open: what the agent has said and done, and the 
 ```
 header/      where you are, the title, whether the session is busy
 transcript/  the timeline, and requests from the agent answered inline
+work-strip/  the strip of running work under the transcript, derived from the timeline
 plan-panel/  the agent's plan, just above the composer
 composer/    the input, attachments, send / stop, and the config bar
 ```

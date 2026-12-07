@@ -399,6 +399,18 @@ export class FakeAgentV2 extends FakeAgentWithSubagents {
     });
   }
 
+  protected override emitToolCallStart(push: (u: Record<string, unknown>) => void): void {
+    push({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call_ghost',
+      title: 'Run npm run watch',
+      name: 'run',
+      kind: 'execute',
+      status: 'in_progress',
+      rawInput: { command: 'npm run watch' },
+    });
+  }
+
   protected override promptResult(messageId: string | undefined, stopReason: string): unknown {
     void messageId;
     void stopReason;

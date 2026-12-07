@@ -12,6 +12,7 @@ The tests themselves. Each file covers one feature area; each test is one small 
 | `rail`, `browse`                        | the rail tree and project derivation; the browse pane a name-only rail click opens                                       |
 | `opening`, `navigation`                 | opening sessions by click, deep link, reload and new-session; back/forward, session rows as links, two tabs, unknown ids |
 | `transcript`, `wire`                    | rendering of replayed and live turns; update patch semantics, driven through `agent.push`                                |
+| `running`                              | running work and what the UI claims about it: the ticking elapsed, the strip, and the honest "no end reported" marks at a turn's, a replay's and a socket's end |
 | `activity`                             | a session's status across views and reconnects: rail marks for unseen sessions, reopened models seeded from the last known truth, v1 inference from live evidence and its decay |
 | `scroll`, `prompt-nav`, `long-sessions` | sticky-bottom and restored reading positions; stepping between prompts; large histories and re-replay                    |
 | `composer`, `keyboard`                  | sending, stopping, attachments, slash popover; Enter/Esc/Tab behaviour                                                   |

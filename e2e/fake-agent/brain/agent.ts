@@ -377,6 +377,13 @@ export abstract class FakeAgent {
     stopReason?: string,
   ): void;
 
+  /**
+   * A tool call that starts and never ends, in this version's wire shape: the
+   * `abandon` script's unfinished work. Recorded into history like any live
+   * update, so a replay ends on it too.
+   */
+  protected abstract emitToolCallStart(push: (u: Record<string, unknown>) => void): void;
+
   protected recordNotification(sessionId: string, notification: WireNotification): void {
     const session = this.sessions.get(sessionId);
     const updateKind = (notification.params as { update?: { sessionUpdate?: string } })?.update
@@ -473,6 +480,9 @@ export abstract class FakeAgent {
    *
    * - `subagent` / `delegate`: a delegation turn, see `runDelegation`.
    * - `fail`: the turn ends with an error notice.
+   * - `abandon`: a tool call is streamed as running and never given its
+   *   final update — a harness that goes quiet — so the turn ends with
+   *   unfinished work behind it.
    * - `elicit`, when elicitation is not patched away: an elicitation form
    *   instead of the tool calls.
    * - anything else: thinking, a plan, tool calls, a permission request on
@@ -556,6 +566,19 @@ export abstract class FakeAgent {
       this.emitState(push, 'running');
       await delay(150);
       this.emitUserMessage(push, text, { live: true });
+
+      if (/abandon/.test(text)) {
+        // The call starts, streams nothing further, and the turn simply
+        // ends: a harness that never sends a call's final update.
+        await delay(250);
+        this.emitThought(push, 'Watching the suite while it re-runs.', { live: true });
+        await delay(200);
+        this.emitToolCallStart(push);
+        await delay(250);
+        this.emitAgentMessage(push, { live: true });
+        this.emitState(push, 'idle', 'end_turn');
+        return this.promptResult(undefined, 'end_turn');
+      }
       await delay(250);
       this.emitThought(push, 'Let me look at the failing test first to understand what changed.', {
         live: true,

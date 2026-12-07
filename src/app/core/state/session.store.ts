@@ -289,7 +289,7 @@ export class SessionStore {
         // Truncated replay: discard the partial model; the reconnect path
         // reopens the session.
         model.discardReplay();
-        model.phase.set('disconnected');
+        model.markDisconnected();
         return;
       }
       if (isSessionNotFound(err)) {
@@ -659,7 +659,8 @@ export class SessionStore {
    */
   private attach(open: OpenSession, reopen: () => void): () => void {
     const unsubClosed = open.connection.onClosed(() => {
-      open.model.phase.set('disconnected');
+      // The model also marks what it believed was running as unconfirmed.
+      open.model.markDisconnected();
     });
     const unsubReconnected = open.connection.onReconnected(() => {
       reopen();

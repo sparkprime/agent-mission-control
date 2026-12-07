@@ -19,7 +19,7 @@ its own completion or cancellation in the timeline.
 
 Answering a question leaves a green record in the timeline, inserted where the form
 stood when it was answered, so the agent's reply follows it. The record shows the
-headline the question was asked under, and each question next to the chosen answer,
+headline the question was asked under, and each question above the chosen answer,
 worded as the form worded them — never the options, which are the form's, not the
 record's.
 

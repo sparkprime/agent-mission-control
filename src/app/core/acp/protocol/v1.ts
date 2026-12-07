@@ -707,6 +707,13 @@ export class V1Adapter extends BaseAdapter {
         // `unknown` — the turn may still be running on the agent, and v1
         // has no way to ask — while an agent-side error never started a
         // turn, so there it is `idle`.
+        //
+        // Every `idle` this synthesises also reports `background: []`: a
+        // v1 turn is request-scoped, so when it ends nothing of it can
+        // still be running, and the model can stop believing any call it
+        // holds as unfinished (`docs/decisions/unreported-ends.md`). The
+        // `unknown` after a fatal loss reports no list: the turn may
+        // outlive the socket, so nothing is marked either way.
         this.turnInFlight.add(sessionId);
         this.emit(sessionId, { t: 'activity', state: 'running' });
         try {
@@ -715,13 +722,15 @@ export class V1Adapter extends BaseAdapter {
           );
           this.turnInFlight.delete(sessionId);
           const stopReason = asString(res?.stopReason) ?? 'end_turn';
-          this.emit(sessionId, { t: 'activity', state: 'idle', stopReason });
+          this.emit(sessionId, { t: 'activity', state: 'idle', stopReason, background: [] });
           return { stopReason };
         } catch (err) {
           this.turnInFlight.delete(sessionId);
+          const fatal = err instanceof RpcError && err.fatal;
           this.emit(sessionId, {
             t: 'activity',
-            state: err instanceof RpcError && err.fatal ? 'unknown' : 'idle',
+            state: fatal ? 'unknown' : 'idle',
+            ...(fatal ? {} : { background: [] }),
           });
           throw err;
         }

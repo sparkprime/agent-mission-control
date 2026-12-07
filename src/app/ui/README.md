@@ -7,7 +7,7 @@ Presentational pieces shared by the screens: the Markdown pipeline, code blocks,
 - **The Markdown pipeline.** `markdown.ts` is the component. `highlight.ts` is the Shiki service that it and `code-block.ts` share. `code-block.ts` is for text that is not Markdown (raw JSON, for instance) and has the same chrome as the code blocks Markdown produces.
 - **Renderers for non-Markdown content.** `diff-view.ts` for file changes, `ansi-output.ts` for terminal output.
 - **`text-runs.ts`.** Joins adjacent text blocks before rendering. Anything that renders a list of ACP content blocks goes through it, because streamed messages arrive as arbitrary fragments that must be joined before Markdown can make sense of them.
-- **`icon.ts`, `menu.ts`, `picker.ts`, `format.ts`.** The icon set, an anchored menu service, a value picker for long option lists, and pure formatting functions.
+- **`icon.ts`, `menu.ts`, `picker.ts`, `format.ts`, `live-clock.ts`.** The icon set, an anchored menu service, a value picker for long option lists, pure formatting functions, and the shared once-a-second clock every ticking elapsed display reads.
 
 The classes these components emit (`.md`, `.code-block`, `.term`, `.diff-table`, the menu and overlay chrome) are styled globally in [../../styles.scss](../../styles.scss), for the reason given in [../../README.md](../../README.md).
 

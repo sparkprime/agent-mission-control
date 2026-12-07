@@ -188,6 +188,14 @@ export interface ToolCallEntity {
   lastSeen: number | null;
   /** Client-side timing: set when the final status was observed live. */
   endedAt?: number | null;
+  /**
+   * Client-side timing: when this client stopped believing the call was still
+   * running, because a turn, a replay or the socket ended without the agent
+   * reporting it (`docs/decisions/unreported-ends.md`). Null while the call
+   * is confirmed running; the next live update clears it. Presentation only:
+   * the status stays exactly what the agent said.
+   */
+  unconfirmedAt?: number | null;
   /** Live observation only — omitted for replayed history. */
   live: boolean;
 }
@@ -221,6 +229,14 @@ export interface TerminalEntity {
   cols: number | null;
   rows: number | null;
   cancellable: boolean;
+  /** Client-side timing, as on a tool call: observed-live stamps only. */
+  firstSeen: number | null;
+  /** Set when the exit was observed live; a shown duration needs both ends. */
+  endedAt?: number | null;
+  /** As on a tool call: when this client stopped expecting an end. */
+  unconfirmedAt?: number | null;
+  /** Live observation only — false for replayed history. */
+  live: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -590,6 +606,21 @@ export type Entity =
   | SubagentEntity
   | AnswerEntity
   | UnknownEntity;
+
+/** The tool statuses that end a call; any other status is still going. */
+const endedToolStatuses: readonly string[] = ['completed', 'failed', 'cancelled'];
+
+/**
+ * True while the agent has not reported the entity's end: a tool call in a
+ * non-final status, a terminal that has not exited. Everything the UI does
+ * with "still running" starts here — the spinner and ticking elapsed, the
+ * work strip, and the `unconfirmedAt` marking of a client that has stopped
+ * believing it (`docs/decisions/unreported-ends.md`).
+ */
+export function isRunningEntity(entity: Entity): entity is ToolCallEntity | TerminalEntity {
+  if (entity.kind === 'tool') return !endedToolStatuses.includes(entity.status);
+  return entity.kind === 'terminal' && !entity.exited;
+}
 
 interface UnknownEntity {
   kind: 'unknown';

@@ -15,10 +15,16 @@
  * neither the title nor locations say anything it falls back to an obvious
  * string field of `rawInput` such as a command, query or code. Pending and
  * paused calls show their status as text, running ones (and unknown statuses,
- * as the spec directs) a spinner, finished ones an icon. Duration is the
- * tool's `toolDuration`: measured here, from first update to final status,
- * and absent for replayed history. A call the agent marks cancellable gets
- * a stop button (`tool_call/cancel`).
+ * as the spec directs) a spinner, finished ones an icon. A running call also
+ * ticks its elapsed since it was first observed here (`ui/live-clock.ts`;
+ * ACP carries no timestamps, so there is nothing else to show —
+ * `docs/decisions/observed-timing.md`), which freezes into `toolDuration` —
+ * measured here, from first update to final status, and absent for replayed
+ * history — when the status lands. A call this client has stopped believing
+ * is running, because a turn, a replay or the socket ended without the agent
+ * reporting it, shows a dashed "no end reported" marker instead of a spinner
+ * (`docs/decisions/unreported-ends.md`). A call the agent marks cancellable
+ * gets a stop button (`tool_call/cancel`).
  *
  * Expanded, `locations` are shown as path chips (labels only: the browser has
  * no filesystem) and the content is rendered by type: text, diffs
@@ -46,7 +52,8 @@ import type {
   ToolCallEntity,
 } from '../../../../core/acp/model/types';
 import { Icon } from '../../../../ui/icon';
-import { formatDuration, toolDuration } from '../../../../ui/format';
+import { elapsedSeconds, formatDuration, toolDuration } from '../../../../ui/format';
+import { liveNow } from '../../../../ui/live-clock';
 import { toolContentRuns } from '../../../../ui/text-runs';
 import { PersistenceStore } from '../../../../core/persistence/local-storage';
 import { TabStore } from '../../../../core/persistence/tab-store';
@@ -54,7 +61,11 @@ import { CodeBlock } from '../../../../ui/code-block';
 import { DiffView } from '../../../../ui/diff-view';
 import { SessionStore } from '../../../../core/state/session.store';
 
-const TOOL_ICONS: Record<string, string> = {
+/**
+ * The icon for a tool `kind`. Exported for the work strip
+ * (`../../work-strip/`), which shows the same icons for the same kinds.
+ */
+export const TOOL_ICONS: Record<string, string> = {
   read: 'read',
   edit: 'edit',
   delete: 'trash',
@@ -184,6 +195,14 @@ class RawJson {
         @switch (statusClass()) {
           @case ('running') {
             <span class="spinner" role="img" aria-label="in progress"></span>
+          }
+          @case ('unconfirmed') {
+            <span
+              class="st-unconfirmed"
+              role="img"
+              aria-label="no end reported"
+              title="The agent never reported this call ending"
+            ></span>
           }
           @case ('completed') {
             <app-icon class="st-ok" name="check" [size]="12" role="img" aria-label="completed" />
@@ -335,6 +354,15 @@ class RawJson {
       font-size: 11px;
       flex: none;
     }
+    /* A dashed, still circle: not running, just never reported ended. */
+    .st-unconfirmed {
+      width: 12px;
+      height: 12px;
+      box-sizing: border-box;
+      border: 2px dashed var(--border-strong);
+      border-radius: 50%;
+      flex: none;
+    }
     .st-ok {
       color: var(--text-muted);
     }
@@ -462,6 +490,9 @@ export class ToolCallView implements OnInit {
   });
 
   readonly statusClass = computed(() => {
+    // First, this client's own belief: a call whose end was never reported
+    // shows that, not a spinner, whatever the status says.
+    if ((this.entity().unconfirmedAt ?? null) !== null) return 'unconfirmed';
     switch (this.entity().status) {
       case 'pending':
         return 'pending';
@@ -480,7 +511,18 @@ export class ToolCallView implements OnInit {
     }
   });
 
-  readonly duration = computed(() => formatDuration(toolDuration(this.entity())));
+  /**
+   * While confirmed running, the elapsed since first observed here, ticking
+   * with the shared clock; anything else keeps the final duration, which
+   * replayed history never has. An unconfirmed call has neither: this
+   * client is not showing a belief it does not hold.
+   */
+  readonly duration = computed(() => {
+    if (this.statusClass() === 'running') {
+      return formatDuration(elapsedSeconds(this.entity().firstSeen, liveNow()));
+    }
+    return formatDuration(toolDuration(this.entity()));
+  });
 
   readonly content = computed<ToolCallContent[]>(() => this.entity().content);
   /** Adjacent wrapped text joined into runs, as for messages. */

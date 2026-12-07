@@ -7,7 +7,7 @@ message.ts     user and agent messages, and the image thumbnail
 thought.ts     collapsible thinking blocks
 tool-call.ts   one tool-call row and its expandable content
 requests.ts    permission cards and the elicitation form: the only entities that answer the agent
-answer.ts      the green record an answered question leaves: each question next to its chosen answer
+answer.ts      the green record an answered question leaves: each question above its chosen answer
 misc.ts        terminals, notices, compaction dividers, subagent cards, the unknown-entity fallback
 ```
 

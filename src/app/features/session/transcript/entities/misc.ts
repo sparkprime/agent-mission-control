@@ -3,7 +3,10 @@
  *
  * - **Terminal**: an agent-owned terminal, display only (the browser executes
  *   nothing). ANSI-coloured output under the command, with the working
- *   directory and, once it exits, an exit badge.
+ *   directory and, once it exits, an exit badge. Until then it spins and
+ *   ticks its client-observed elapsed (`ui/live-clock.ts`), and when this
+ *   client stops expecting an end it shows the dashed marker instead
+ *   (`docs/decisions/unreported-ends.md`).
  * - **Notice**: a slim banner by severity. Notices are live-only and are not
  *   replayed.
  * - **Compaction**: a "Context compacted" divider, expandable to the summary
@@ -22,7 +25,13 @@ import type {
   SubagentEntity,
   TerminalEntity,
 } from '../../../../core/acp/model/types';
-import { stopReasonLabel } from '../../../../ui/format';
+import {
+  elapsedSeconds,
+  formatDuration,
+  observedDuration,
+  stopReasonLabel,
+} from '../../../../ui/format';
+import { liveNow } from '../../../../ui/live-clock';
 import { AnsiOutput } from '../../../../ui/ansi-output';
 import { Markdown } from '../../../../ui/markdown';
 import { textRuns } from '../../../../ui/text-runs';
@@ -44,10 +53,28 @@ import { CodeBlock } from '../../../../ui/code-block';
         @if (entity().cwd) {
           <span class="chip path">{{ shortCwd() }}</span>
         }
+        @if (!entity().exited) {
+          @if (unconfirmed()) {
+            <span
+              class="st-unconfirmed"
+              role="img"
+              aria-label="no end reported"
+              title="The agent never reported this terminal ending"
+            ></span>
+          } @else {
+            <span class="spinner" role="img" aria-label="in progress"></span>
+            @if (elapsed() !== '') {
+              <span class="term-time">{{ elapsed() }}</span>
+            }
+          }
+        }
         @if (entity().exited) {
           <span class="badge" [class.ok]="exitOk()" [class.danger]="!exitOk()">
             exit {{ entity().exitCode ?? entity().exitSignal ?? '?' }}
           </span>
+          @if (duration() !== '') {
+            <span class="term-time">{{ duration() }}</span>
+          }
         }
         <button
           type="button"
@@ -94,6 +121,21 @@ import { CodeBlock } from '../../../../ui/code-block';
       max-height: 480px;
       overflow-y: auto;
     }
+    .term-time {
+      color: var(--text-faint);
+      font-size: 11px;
+      flex: none;
+      font-family: var(--font-mono);
+    }
+    /* A dashed, still circle: not running, just never reported ended. */
+    .st-unconfirmed {
+      width: 12px;
+      height: 12px;
+      box-sizing: border-box;
+      border: 2px dashed var(--border-strong);
+      border-radius: 50%;
+      flex: none;
+    }
   `,
 })
 export class TerminalEntityView {
@@ -109,6 +151,19 @@ export class TerminalEntityView {
   exitOk(): boolean {
     return this.entity().exitCode === 0;
   }
+
+  /** This client has stopped expecting the terminal to end. */
+  readonly unconfirmed = computed(() => (this.entity().unconfirmedAt ?? null) !== null);
+
+  /** Elapsed since first observed here, ticking while it runs. */
+  readonly elapsed = computed(() =>
+    formatDuration(elapsedSeconds(this.entity().firstSeen, liveNow())),
+  );
+
+  /** The terminal's duration once it exited, both ends observed live. */
+  readonly duration = computed(() =>
+    formatDuration(observedDuration(this.entity().firstSeen, this.entity().endedAt)),
+  );
 
   shortCwd(): string {
     const cwd = this.entity().cwd ?? '';

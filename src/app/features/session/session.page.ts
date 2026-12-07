@@ -17,13 +17,14 @@ import { SessionStore } from '../../core/state/session.store';
 import { SessionHeader } from './header/header';
 import { Transcript } from './transcript/transcript';
 import { Composer } from './composer/composer';
+import { WorkStrip } from './work-strip/work-strip';
 import { PlanPanel } from './plan-panel/plan-panel';
 import { Icon } from '../../ui/icon';
 import { AttentionService } from './attention';
 
 @Component({
   selector: 'app-session-page',
-  imports: [RouterLink, SessionHeader, Transcript, Composer, PlanPanel, Icon],
+  imports: [RouterLink, SessionHeader, Transcript, Composer, PlanPanel, WorkStrip, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (sessionStore.openError(); as error) {
@@ -52,6 +53,7 @@ import { AttentionService } from './attention';
           [generation]="open.generation"
           [connectionId]="open.connection.id"
         />
+        <app-work-strip [model]="open.model" />
         <app-plan-panel [model]="open.model" />
         <app-composer [model]="open.model" />
       </div>

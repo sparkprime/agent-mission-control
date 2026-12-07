@@ -2,7 +2,10 @@
  * Tool calls: a `tool` event patches the entity and a `toolContentChunk`
  * appends to its content. `live` marks events observed as they happen rather
  * than replayed, because only those carry timings (`firstSeen`, `lastSeen`,
- * `endedAt`): history has no durations.
+ * `endedAt`): history has no durations. A live event also clears
+ * `unconfirmedAt` — it is the agent speaking about the call again, so a
+ * belief that its end was never reported is over
+ * (`docs/decisions/unreported-ends.md`).
  */
 import type { SessionEvent, ToolCallEntity, ToolCallPatch } from '../../acp/model/types';
 
@@ -15,11 +18,15 @@ export function reduceTool(
     return applyToolPatch(tool, event.id, event.patch, live);
   }
   if (event.t === 'toolContentChunk') {
-    if (!tool) {
-      // A chunk before any full update creates the call with this chunk.
-      return applyToolPatch(undefined, event.id, { content: [event.content] }, live);
+    // A chunk before any full update creates the call with this chunk.
+    const base = tool ?? applyToolPatch(undefined, event.id, {}, live);
+    const next: ToolCallEntity = { ...base, content: [...base.content, event.content] };
+    if (live) {
+      const now = Date.now();
+      next.lastSeen = now;
+      next.unconfirmedAt = null;
     }
-    return { ...tool, content: [...tool.content, event.content] };
+    return next;
   }
   return tool;
 }
@@ -58,7 +65,10 @@ function applyToolPatch(
   if (patch.rawOutput !== undefined) next.rawOutput = patch.rawOutput;
   if (patch.cancellable !== undefined && patch.cancellable !== null)
     next.cancellable = patch.cancellable;
-  if (live) next.lastSeen = now;
+  if (live) {
+    next.lastSeen = now;
+    next.unconfirmedAt = null;
+  }
   // Duration needs both ends observed live.
   if (
     live &&
