@@ -162,7 +162,10 @@ for (const profile of PROFILES) {
   });
 }
 
-test('v2: background work the timeline never shows is counted, not spun', async ({ page, agent }) => {
+test('v2: background work the timeline never shows is counted, not spun', async ({
+  page,
+  agent,
+}) => {
   await seed(page, agent);
   await page.goto('/');
   const { sessionId } = await openSeededSession(page, agent);

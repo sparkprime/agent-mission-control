@@ -40,4 +40,4 @@ A rename is deliberately not optimistic (see `header/`). A permission answer rem
 
 ## Drafts and leaving
 
-The composer's draft text is held in memory only, per session (`DraftStore`): a reload loses it. Attachments exist only inside the composer component. Leaving a session with an unsent draft asks for confirmation (`draftGuard`, both in `drafts.ts`).
+The composer's draft text and queued image attachments are held in memory only, per session (`DraftStore`): a reload loses them. Leaving a session with either asks for confirmation (`draftGuard`, both in `drafts.ts`).

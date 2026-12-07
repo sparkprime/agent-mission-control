@@ -54,9 +54,7 @@ interface WorkItem {
           </button>
         }
         @if (backgroundCount() > 0) {
-          <span class="strip-item static">
-            +{{ backgroundCount() }} in background
-          </span>
+          <span class="strip-item static"> +{{ backgroundCount() }} in background </span>
         }
       </div>
     }

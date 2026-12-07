@@ -3,11 +3,16 @@
  *
  * **Sending.** Enter sends and Shift+Enter inserts a newline; with the
  * `enterToSend` preference off the roles swap. Ctrl/Cmd+Enter sends either
- * way. The draft text is kept per session in `DraftStore`. A prompt is the draft
- * as one text block followed by the image blocks, and is cleared as soon as it
- * is handed to the store; a failed send is shown beside the toolbar. The
- * placeholder hints at only what the agent offers: `/ for commands` while it
- * lists any, `paste images` while it accepts them.
+ * way. The draft text and its queued images are kept per session in `DraftStore`.
+ * A prompt is the draft as one text block followed by the image blocks, and is
+ * cleared as soon as it is handed to the store; a failed send is shown beside
+ * the toolbar. The placeholder hints at only what the agent offers: `/ for
+ * commands` while it lists any, `paste images` while it accepts them.
+ *
+ * **Sizing.** CSS `field-sizing: content` sizes the input to its text, so
+ * the box is the right height through every path that changes it — typing,
+ * sending, switching sessions, inserting a command — clamped between one
+ * line and `min(240px, 40vh)`. No script measures heights.
  *
  * **Slash commands.** While the draft is a lone `/word`, a popover lists the
  * session's `availableCommands` whose name contains the typed text (first 12).
@@ -29,7 +34,9 @@
  * **Images.** Offered only when the agent advertises image prompts; otherwise
  * the attach button is hidden, paste and drop are ignored, and a hint says
  * so. Paste, drop and the picker accept PNG, JPEG, GIF and WebP, shown as
- * removable thumbnails with type and size. Files are base64-encoded unchanged
+ * removable thumbnails with type and size; the queue is per session with the
+ * draft, so images are sent only to the session they were added in. Files
+ * are base64-encoded unchanged
  * and sent as is: if the agent or its provider rejects one (too large, say),
  * the error appears like any other send error. The advertised capability is
  * agent-level; the UI cannot know whether the current model can see images, so
@@ -49,21 +56,13 @@ import {
 import type { ContentBlock, ImageBlock } from '../../../core/acp/model/types';
 import type { SessionModel } from '../../../core/state/session.model';
 import { SessionStore } from '../../../core/state/session.store';
-import { DraftStore } from '../drafts';
+import { DraftStore, type Attachment } from '../drafts';
 import { PersistenceStore } from '../../../core/persistence/local-storage';
 import { Icon } from '../../../ui/icon';
 import { formatBytes } from '../../../ui/format';
 import { ConfigBar } from '../config-bar/config-bar';
 
 const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-
-interface Attachment {
-  id: string;
-  mimeType: string;
-  data: string; // base64, unchanged
-  name: string;
-  size: number;
-}
 
 @Component({
   selector: 'app-composer',
@@ -237,8 +236,9 @@ interface Attachment {
     .area,
     .area:focus {
       resize: none;
+      field-sizing: content;
       min-height: 44px;
-      max-height: 40vh;
+      max-height: min(240px, 40vh);
       font-family: var(--font-sans);
       line-height: 1.5;
       border: none;
@@ -364,7 +364,15 @@ export class Composer {
   private readonly textarea = viewChild<ElementRef<HTMLTextAreaElement>>('textarea');
   private readonly fileInput = viewChild<ElementRef<HTMLInputElement>>('fileInput');
 
-  readonly attachments = signal<Attachment[]>([]);
+  /** Bumped on every write to the attachment store; `attachments` re-reads on it. */
+  private readonly attachmentsVersion = signal(0);
+  /** The open session's queued images, read from the store like the draft. */
+  readonly attachments = computed(() => {
+    // The version signal is the store's change notice; the bare read tracks it.
+    this.attachmentsVersion();
+    const open = this.open();
+    return open ? this.drafts.getAttachments(open.connection.id, open.sessionId) : [];
+  });
   readonly slashOpen = signal(false);
   readonly slashSelected = signal(0);
   readonly sendError = this.sessionStore.sendError;
@@ -453,7 +461,6 @@ export class Composer {
     const open = this.open();
     if (!open) return;
     this.drafts.set(open.connection.id, open.sessionId, value);
-    this.autosize();
     // The popover is open while the draft is a lone `/word`.
     const trimmed = value.trimStart();
     if (trimmed.startsWith('/') && !trimmed.includes(' ')) {
@@ -562,8 +569,8 @@ export class Composer {
     }
     if (content.length === 0) return;
     this.drafts.set(open.connection.id, open.sessionId, '');
-    this.attachments.set([]);
-    this.autosize();
+    this.drafts.setAttachments(open.connection.id, open.sessionId, []);
+    this.attachmentsVersion.update((version) => version + 1);
     await this.sessionStore.prompt(content);
   }
 
@@ -599,13 +606,22 @@ export class Composer {
   }
 
   addFiles(files: FileList | File[]): void {
-    const list = Array.from(files);
-    for (const file of list) {
-      if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) continue;
-      void this.readFile(file).then((attachment) => {
-        if (attachment) this.attachments.update((list) => [...list, attachment]);
-      });
-    }
+    const open = this.open();
+    if (!open) return;
+    // The queue is per session: a read that finishes after a session switch
+    // still lands in the session the files were dropped into.
+    const connId = open.connection.id;
+    const sessionId = open.sessionId;
+    const picked = Array.from(files).filter((file) => ACCEPTED_IMAGE_TYPES.includes(file.type));
+    void Promise.all(picked.map((file) => this.readFile(file))).then((read) => {
+      const added = read.filter((attachment): attachment is Attachment => attachment !== null);
+      if (added.length === 0) return;
+      this.drafts.setAttachments(connId, sessionId, [
+        ...this.drafts.getAttachments(connId, sessionId),
+        ...added,
+      ]);
+      this.attachmentsVersion.update((version) => version + 1);
+    });
   }
 
   private async readFile(file: File): Promise<Attachment | null> {
@@ -630,7 +646,14 @@ export class Composer {
   }
 
   removeAttachment(id: string): void {
-    this.attachments.update((list) => list.filter((a) => a.id !== id));
+    const open = this.open();
+    if (!open) return;
+    this.drafts.setAttachments(
+      open.connection.id,
+      open.sessionId,
+      this.attachments().filter((attachment) => attachment.id !== id),
+    );
+    this.attachmentsVersion.update((version) => version + 1);
   }
 
   thumbSrc(attachment: Attachment): string {
@@ -639,12 +662,5 @@ export class Composer {
 
   formatBytes(size: number): string {
     return formatBytes(size);
-  }
-
-  private autosize(): void {
-    const el = this.textarea()?.nativeElement;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(240, el.scrollHeight)}px`;
   }
 }

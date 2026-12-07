@@ -572,10 +572,13 @@ export class ConnectionRuntime {
     const entry = this.sessionActivity.get(sessionId);
     if (!entry?.inferred || entry.state !== 'running' || entry.evidenceAt === undefined) return;
     const remaining = entry.evidenceAt + inferredDecayMs(entry) - Date.now();
-    const timer = setTimeout(() => {
-      this.decayTimers.delete(sessionId);
-      this.demoteStaleInferred(sessionId, this.sessionSubs.get(sessionId));
-    }, Math.max(remaining, 0));
+    const timer = setTimeout(
+      () => {
+        this.decayTimers.delete(sessionId);
+        this.demoteStaleInferred(sessionId, this.sessionSubs.get(sessionId));
+      },
+      Math.max(remaining, 0),
+    );
     this.decayTimers.set(sessionId, timer);
   }
 

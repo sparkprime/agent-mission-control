@@ -56,6 +56,11 @@ export class Composer {
     await this.textarea.fill(text);
   }
 
+  /** The input's rendered height in px: the box sizes to its content. */
+  async height(): Promise<number> {
+    return this.textarea.evaluate((el) => el.getBoundingClientRect().height);
+  }
+
   async send_(text: string): Promise<void> {
     await this.type(text);
     await this.send.click();

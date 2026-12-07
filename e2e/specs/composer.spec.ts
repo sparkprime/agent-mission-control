@@ -4,9 +4,16 @@ import { Rail } from '../pages/rail';
 import { SessionPage } from '../pages/session';
 import { openSeededSession } from '../pages/flows';
 
+/** A 1×1 PNG: the smallest image the picker accepts. */
+const PIXEL_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+);
+
 /**
  * Composer and turns: send, stop, the slash popover, Enter/Ctrl+Enter
- * modes, image attachments, capability gating, and prompt failures.
+ * modes, input sizing, the per-session image queue and its leave guard,
+ * capability gating, and prompt failures.
  */
 test.describe('composer and turns', () => {
   test('send delivers the prompt text and the turn completes', async ({ page, agent }) => {
@@ -93,14 +100,10 @@ test.describe('composer and turns', () => {
     await page.goto('/');
     await openSeededSession(page, agent);
     const session = new SessionPage(page);
-    const pixel = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-      'base64',
-    );
     await session.composer.fileInput.setInputFiles({
       name: 'pixel.png',
       mimeType: 'image/png',
-      buffer: pixel,
+      buffer: PIXEL_PNG,
     });
     await expect(session.composer.thumbs.first()).toBeVisible();
     await session.composer.type('see this pixel');
@@ -182,6 +185,122 @@ test.describe('composer and turns', () => {
     expect(agent.log.count('session/prompt')).toBe(2);
     // …and the acknowledged one no longer carries the badge.
     await expect(queuedBadge).toHaveCount(0);
+    await settled(page, agent);
+  });
+
+  test('the input sizes to its text and returns to one line once sent', async ({ page, agent }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    await openSeededSession(page, agent);
+    const session = new SessionPage(page);
+    await expect.poll(() => session.composer.height()).toBeLessThan(50);
+    await session.composer.type('line after line\n'.repeat(12));
+    await expect.poll(() => session.composer.height()).toBeGreaterThan(120);
+    await session.composer.send.click();
+    await session.permission.option('Allow once').click();
+    await expect(session.composer.send).toBeVisible();
+    // The sent draft is gone and the box is one line again — no stale height.
+    await expect.poll(() => session.composer.height()).toBeLessThan(50);
+    await settled(page, agent);
+  });
+
+  test('the input height follows the open session, not the last one visited', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    await openSeededSession(page, agent);
+    const session = new SessionPage(page);
+    await session.composer.type('plenty of lines\n'.repeat(12));
+    await expect.poll(() => session.composer.height()).toBeGreaterThan(120);
+    // Leave the tall draft behind: the guard asks, the answer is yes.
+    page.once('dialog', (dialog) => void dialog.accept());
+    await openSeededSession(page, agent, { title: 'Summarize meeting notes' });
+    // The other session's empty draft shows a one-line box.
+    await expect.poll(() => session.composer.height()).toBeLessThan(50);
+    // Back in the first session, the draft is restored and the box is tall again.
+    await openSeededSession(page, agent);
+    await expect(session.composer.textarea).toHaveValue(/plenty of lines/);
+    await expect.poll(() => session.composer.height()).toBeGreaterThan(120);
+    await settled(page, agent);
+  });
+
+  test('queued images belong to the session they were added in', async ({ page, agent }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    await openSeededSession(page, agent);
+    const session = new SessionPage(page);
+    await session.composer.fileInput.setInputFiles({
+      name: 'pixel.png',
+      mimeType: 'image/png',
+      buffer: PIXEL_PNG,
+    });
+    await expect(session.composer.thumbs).toHaveCount(1);
+    // The queue does not follow into the next session…
+    page.once('dialog', (dialog) => void dialog.accept());
+    await openSeededSession(page, agent, { title: 'Summarize meeting notes' });
+    await expect(session.composer.thumbs).toHaveCount(0);
+    // …but it is where it was left, and rides along on that session's prompt.
+    await openSeededSession(page, agent);
+    await expect(session.composer.thumbs).toHaveCount(1);
+    await session.composer.type('here, look');
+    await session.composer.send.click();
+    await session.permission.option('Allow once').click();
+    await expect(session.composer.send).toBeVisible();
+    await settled(page, agent);
+    const prompt = agent.log
+      .entries()
+      .filter((entry) => entry.dir === 'in' && entry.method === 'session/prompt')
+      .at(-1);
+    const blocks = (prompt?.params as { prompt?: { type: string }[] } | undefined)?.prompt ?? [];
+    expect(blocks.map((block) => block.type)).toEqual(['text', 'image']);
+  });
+
+  test('leaving with unsent text or queued images asks first', async ({ page, agent }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    // Visit both sessions first so both rail rows are rendered for the raw
+    // clicks below: the flow expands only as far as the session it opens.
+    await openSeededSession(page, agent, { title: 'Summarize meeting notes' });
+    await openSeededSession(page, agent);
+    const session = new SessionPage(page);
+    const rail = new Rail(page);
+    const other = rail.connection('fake-v2').sessionRow('Summarize meeting notes');
+    // The guard's window.confirm blocks the page: answer from the test, in order.
+    const answers: boolean[] = [];
+    const messages: string[] = [];
+    page.on('dialog', (dialog) => {
+      messages.push(dialog.message());
+      void (answers.shift() ? dialog.accept() : dialog.dismiss());
+    });
+
+    // A text draft: saying no keeps the session — and the draft — open.
+    await session.composer.type('unsent words');
+    const before = page.url();
+    answers.push(false);
+    await other.click();
+    await expect(session.composer.textarea).toHaveValue('unsent words');
+    expect(page.url()).toBe(before);
+    // Saying yes leaves; the draft stays in the store, not the input.
+    answers.push(true);
+    await other.click();
+    await expect(session.composer.textarea).toHaveValue('');
+
+    // Images without any text ask too.
+    await session.composer.fileInput.setInputFiles({
+      name: 'pixel.png',
+      mimeType: 'image/png',
+      buffer: PIXEL_PNG,
+    });
+    await expect(session.composer.thumbs).toHaveCount(1);
+    answers.push(false);
+    await rail.connection('fake-v2').sessionRow('Fix auth bug').click();
+    await expect(session.composer.thumbs).toHaveCount(1);
+
+    // Three guards asked, all about the same unsent message.
+    expect(messages.length).toBe(3);
+    expect(messages.every((message) => message.includes('unsent message'))).toBe(true);
     await settled(page, agent);
   });
 });

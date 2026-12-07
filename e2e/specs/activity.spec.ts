@@ -43,17 +43,18 @@ test.describe('session activity across views and reconnects', () => {
       // is working, whether or not a view shows it.
       await openSeededSession(page, agent, { profile, title: OTHER_TITLE });
       const rail = new Rail(page);
-      const busyRow = rail
-        .connection(`fake-${profile}`)
-        .project(PROJECT)
-        .sessionRow(BUSY_TITLE);
+      const busyRow = rail.connection(`fake-${profile}`).project(PROJECT).sessionRow(BUSY_TITLE);
       await expect(busyRow.locator('.spinner')).toBeVisible();
       if (profile === 'v2') {
         // The parked card is held for the session, so the row asks for input.
         await expect(busyRow.locator('.dot.attention')).toBeVisible();
       }
       await expect(
-        rail.connection(`fake-${profile}`).project(PROJECT).sessionRow(OTHER_TITLE).locator('.spinner'),
+        rail
+          .connection(`fake-${profile}`)
+          .project(PROJECT)
+          .sessionRow(OTHER_TITLE)
+          .locator('.spinner'),
       ).toHaveCount(0);
 
       // Back: the status is the truth again, not the fresh-model default.
@@ -69,7 +70,10 @@ test.describe('session activity across views and reconnects', () => {
     });
   }
 
-  test('v1: a session waiting at its card keeps its row marked while away', async ({ page, agent }) => {
+  test('v1: a session waiting at its card keeps its row marked while away', async ({
+    page,
+    agent,
+  }) => {
     await seed(page, agent, { connections: [{ profile: 'v1' }] });
     await page.goto('/');
     await openSeededSession(page, agent, { profile: 'v1', title: BUSY_TITLE });
