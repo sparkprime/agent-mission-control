@@ -53,13 +53,17 @@ export interface ConnectionHost {
  * - `connecting` then `initializing`: set back to back, before protocol
  *   negotiation starts.
  * - `ready`: negotiated; `capabilities` and `sessionApi` are available.
- * - `reconnecting`: the socket dropped; waiting out the backoff, with the open
- *   session `disconnected`.
- * - `error`: a connect attempt failed (`errorText` says why), the agent cannot
- *   list sessions, or the retries ran out. A failed attempt during a reconnect
- *   also reads `error` while the retries continue.
- * - `auth-required`: a connect failed with a message mentioning authentication
- *   after the agent had advertised auth methods.
+ * - `reconnecting`: a reconnect cycle is running — begun by a socket drop or
+ *   a pressed Reconnect. The status holds through the cycle's attempts and
+ *   their failures (the row keeps its spinner, the open session stays
+ *   `disconnected`) until one succeeds, the retries run out, or the agent
+ *   demands authentication.
+ * - `error`: a connect attempt outside a cycle failed (`errorText` says why),
+ *   the agent cannot list sessions, or a cycle's retries ran out.
+ * - `auth-required`: a connect failed with a message mentioning
+ *   authentication after the agent had advertised auth methods. Inside a
+ *   cycle this ends the cycle: retrying a demand for credentials the user
+ *   must supply cannot succeed.
  *
  * Reconnect waits 1 s, doubling to a 30 s cap, each wait jittered by +-25%.
  * The ninth consecutive failure stops with `error` until the user presses
@@ -164,6 +168,15 @@ export class ConnectionRuntime {
   private readyPromise: Promise<AgentAdapter> | null = null;
   private backoffTimer: ReturnType<typeof setTimeout> | null = null;
   private consecutiveFailures = 0;
+  /**
+   * A reconnect cycle is running: begun by a socket drop or a pressed
+   * Reconnect, it holds the `reconnecting` status across its attempts and
+   * their failures. Ends when one attempt succeeds, when the retries run
+   * out, when the agent demands authentication, or when the connection is
+   * disabled; attempts outside a cycle (the first connect, one a config
+   * change triggers) report a failure terminally instead of retrying.
+   */
+  private reconnectCycleActive = false;
   private unfilteredCursor: string | null = null;
   private readonly projectCursors = new Map<string, string | null>();
   private readonly localSessions = new Map<string, SessionSummary>();
@@ -267,6 +280,7 @@ export class ConnectionRuntime {
     this.configInternal = config;
     if (config.enabled === false) {
       this.status.set('disabled');
+      this.reconnectCycleActive = false;
       this.teardownAdapter();
     } else if (this.status() === 'disabled') {
       this.status.set('idle');
@@ -315,14 +329,17 @@ export class ConnectionRuntime {
   }
 
   private async connect(): Promise<AgentAdapter> {
+    // An attempt inside a reconnect cycle holds the `reconnecting` status:
+    // the cycle is one state to watch, not a new one per attempt.
+    const inCycle = this.reconnectCycleActive;
     const url = this.config.url;
-    this.status.set('connecting');
+    if (!inCycle) this.status.set('connecting');
     try {
       // The opener fetches a fresh ticket per socket (single-use as they
       // are), including for each of a negotiation's retries, and is the
       // plain socket whenever there are no credentials.
       const openTransport = transportOpener(url, this.service.effectiveCredentials(this.config));
-      this.status.set('initializing');
+      if (!inCycle) this.status.set('initializing');
       const { adapter } = await negotiate(openTransport, (peer) => {
         void peer;
       });
@@ -332,6 +349,7 @@ export class ConnectionRuntime {
       }
       this.adapterInternal.set(adapter);
       this.consecutiveFailures = 0;
+      this.reconnectCycleActive = false;
       this.agentInfo.set(adapter.agentInfo);
       this.authMethods.set(adapter.authMethods);
       this.status.set('ready');
@@ -347,18 +365,32 @@ export class ConnectionRuntime {
       if (isReconnect) for (const cb of [...this.reconnectedCbs]) cb();
       return adapter;
     } catch (err) {
-      if (this.disposed) throw err;
+      // A disable or a dispose mid-attempt set its own status and tore the
+      // adapter down already; this failure belongs to neither.
+      if (this.disposed || this.status() === 'disabled') throw err;
       this.teardownAdapter();
       this.ticketFailure.set(err instanceof TicketError ? err.failure : null);
+      const message = err instanceof Error ? err.message : String(err);
+      if (/auth/i.test(message) && (this.authMethods()?.length ?? 0) > 0) {
+        // Terminal inside a cycle or out: the agent demands credentials
+        // only the user can supply, so retrying cannot succeed.
+        this.reconnectCycleActive = false;
+        this.status.set('auth-required');
+        this.errorText.set(message);
+        throw err;
+      }
+      if (inCycle) {
+        // One more failed attempt: stay `reconnecting`, say why in
+        // `errorText`, and schedule the next try here — callers of
+        // `ensureReady` swallow failures (a rail click, a refresh), so the
+        // cycle cannot depend on them to keep itself going.
+        this.errorText.set(message);
+        this.scheduleReconnect();
+        throw err;
+      }
       if (err instanceof MissingSessionListError) {
         this.status.set('error');
         this.errorText.set(err.message);
-        throw err;
-      }
-      const message = err instanceof Error ? err.message : String(err);
-      if (/auth/i.test(message) && this.authMethods() && this.authMethods()!.length > 0) {
-        this.status.set('auth-required');
-        this.errorText.set(message);
         throw err;
       }
       this.status.set('error');
@@ -654,6 +686,8 @@ export class ConnectionRuntime {
     this.teardownAdapter();
     this.subagents.unconfirmAll();
     if (this.status() === 'disabled' || this.status() === 'error') return;
+    // The drop starts a reconnect cycle, which owns the status until it ends.
+    this.reconnectCycleActive = true;
     this.status.set('reconnecting');
     this.errorText.set(err ? `Connection lost: ${err.message}` : 'Connection lost');
     for (const cb of this.closedCbs) cb();
@@ -661,9 +695,13 @@ export class ConnectionRuntime {
   }
 
   private scheduleReconnect(): void {
+    // A runtime disposed or disabled while an attempt was in flight must not
+    // arm another wait.
+    if (this.disposed || this.status() === 'disabled') return;
     if (this.backoffTimer) return;
     this.consecutiveFailures += 1;
     if (this.consecutiveFailures > MAX_CONSECUTIVE_FAILURES) {
+      this.reconnectCycleActive = false;
       this.status.set('error');
       this.errorText.set('Reconnect failed repeatedly; press Reconnect to retry.');
       return;
@@ -679,9 +717,9 @@ export class ConnectionRuntime {
 
   /**
    * Skips the wait of a pending reconnect backoff, called when the browser
-   * comes back online or the tab becomes visible. It acts only while the
-   * status is `reconnecting`; after a failed attempt the status reads `error`
-   * until the next one, so it no longer shortens the wait.
+   * comes back online or the tab becomes visible. The status reads
+   * `reconnecting` for the whole of a cycle — its attempts and its waits —
+   * so whenever a wait is pending, it can be shortened.
    */
   ping(): void {
     if (this.status() === 'reconnecting' && this.backoffTimer) {
@@ -689,12 +727,15 @@ export class ConnectionRuntime {
       this.backoffTimer = null;
       void this.ensureReady().catch(() => this.scheduleReconnect());
     }
-    if (typeof window !== 'undefined' && navigator.onLine === false) return;
   }
 
+  /** A pressed Reconnect begins a fresh cycle; the status holds until it ends. */
   reconnect(): void {
     this.consecutiveFailures = 0;
     this.teardownAdapter();
+    this.reconnectCycleActive = true;
+    this.status.set('reconnecting');
+    this.errorText.set(null);
     void this.ensureReady().catch(() => this.scheduleReconnect());
   }
 

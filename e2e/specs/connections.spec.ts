@@ -201,6 +201,36 @@ test.describe('connections', () => {
     await settled(page, agent);
   });
 
+  test('a reconnect that keeps failing stays reconnecting through its attempts', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await expect(conn.row).toHaveAttribute('title', /Connected/);
+    // The server starts refusing upgrades, so every attempt of the cycle
+    // fails; the row must read one state — reconnecting — the whole time,
+    // never flipping to an error between attempts.
+    agent.faults.refuseConnections(true);
+    agent.faults.dropSockets('now');
+    await expect(conn.row).toHaveAttribute('title', /reconnecting/i);
+    // Sample across two failed attempts (the backoff is 1 s then 2 s,
+    // jittered ±25%): the title must read reconnecting throughout.
+    const deadline = Date.now() + 6000;
+    while (Date.now() < deadline) {
+      await expect(conn.row).toHaveAttribute('title', /reconnecting/i);
+      await page.waitForTimeout(250);
+    }
+    // The server returns and the cycle recovers by itself: attempts were
+    // running the whole time, and no press was needed. The generous
+    // timeout covers the next backoff window (up to 8 s).
+    agent.faults.refuseConnections(false);
+    await expect(conn.row).toHaveAttribute('title', /Connected/, { timeout: 30_000 });
+    await settled(page, agent);
+  });
+
   test('Test surfaces a real endpoint error', async ({ page, agent }) => {
     await seed(page, agent, {
       connections: [
