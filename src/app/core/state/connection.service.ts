@@ -3,7 +3,8 @@
  * (`connection-runtime.ts`) per configured connection, kept in line with the
  * shared document (`local-storage.ts`) — its own writes and another tab's. It
  * is the only writer of persisted connections and the shared caches (the
- * subagent associations, the usage reports and the recent-model picks), so
+ * subagent associations, the usage reports, the recent-model picks and the
+ * unsent draft texts), so
  * the rest of the app changes
  * those only through it, and the rail's per-tab expansion reaches the tab
  * document (`tab-store.ts`) through it.
@@ -98,6 +99,11 @@ export class ConnectionService implements ConnectionHost {
       next.push(runtime);
     }
     for (const runtime of byId.values()) runtime.dispose();
+    // The document changes on every draft keystroke too, and a reconcile
+    // that found nothing to do must not hand the rail a fresh array to
+    // re-render for.
+    const previous = this.runtimesInternal();
+    if (previous.length === next.length && previous.every((r, i) => r === next[i])) return;
     this.runtimesInternal.set(next);
   }
 
@@ -204,12 +210,15 @@ export class ConnectionService implements ConnectionHost {
       delete usage[id];
       const recentModels = { ...doc.recentModels };
       delete recentModels[id];
+      const drafts = { ...doc.drafts };
+      delete drafts[id];
       return {
         ...doc,
         connections: doc.connections.filter((c) => c.id !== id),
         subagents,
         usage,
         recentModels,
+        drafts,
       };
     });
   }
@@ -330,6 +339,35 @@ export class ConnectionService implements ConnectionHost {
       if (!doc.connections.some((c) => c.id === connectionId)) return doc;
       if (sameSubagents(doc.subagents[connectionId] ?? [], list)) return doc;
       return { ...doc, subagents: { ...doc.subagents, [connectionId]: list } };
+    });
+  }
+
+  // -- drafts (persisted, shared) ----------------------------------------------
+
+  /** The unsent draft text this browser holds for a session; '' when none. */
+  cachedDraft(connectionId: string, sessionId: string): string {
+    return this.persistence.drafts()[connectionId]?.[sessionId] ?? '';
+  }
+
+  /**
+   * Record (or clear, with '') a session's unsent draft text in the shared
+   * document, as the composer types. A write that would change nothing is
+   * skipped; a connection removed from another tab is not resurrected by
+   * its drafts. Two tabs typing in one session disagree in the order they
+   * write, and last write wins — the whole merge policy a draft needs.
+   */
+  persistDraft(connectionId: string, sessionId: string, text: string): void {
+    this.persistence.mutate((doc) => {
+      if (!doc.connections.some((c) => c.id === connectionId)) return doc;
+      const stored = doc.drafts[connectionId]?.[sessionId] ?? '';
+      if (stored === text) return doc;
+      const perConnection = { ...(doc.drafts[connectionId] ?? {}) };
+      if (text) perConnection[sessionId] = text;
+      else delete perConnection[sessionId];
+      const drafts = { ...doc.drafts };
+      if (Object.keys(perConnection).length === 0) delete drafts[connectionId];
+      else drafts[connectionId] = perConnection;
+      return { ...doc, drafts };
     });
   }
 

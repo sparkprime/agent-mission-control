@@ -10,14 +10,14 @@ The protocol has no detach verb. A loaded session stays active on its connection
 
 ## Decision
 
-Releasing a session sends nothing that stops work. `SessionStore.release` unsubscribes the view, hands any request the view was still showing to its connection to hold, and deletes the session only when it was never prompted and is still empty (the `deleteEmptySessions` preference). `session/close` stays in `SessionApi`, where it describes what the agent can do, but nothing in the UI sends it: a session the user wants stopped is stopped by `cancel`.
+Releasing a session sends nothing that stops work. `SessionStore.release` unsubscribes the view, hands any request the view was still showing to its connection to hold, and deletes the session only when it was never prompted, is still empty and holds no draft in this browser (the `deleteEmptySessions` preference; `persisted-drafts.md`). `session/close` stays in `SessionApi`, where it describes what the agent can do, but nothing in the UI sends it: a session the user wants stopped is stopped by `cancel`.
 
 What a still-active session sends while no view shows it:
 
 - **Updates** flow as before and are dropped, as they always were for non-open sessions; the rail's title and time still refresh.
 - **Requests** are the part that cannot be dropped, because the agent is blocked on each one. The connection holds them: requests that arrive with no subscriber, and the ones a released view handed back, are kept per session and re-attached to the model when a view opens the session again. A withdrawal (`$/cancel_request`) or an out-of-band elicitation completion prunes a held request; a socket drop clears them all, because the asks died with the socket on the agent's side.
 
-The one release path that still deletes is the empty unprompted session, which by definition has no work to stop.
+The one release path that still deletes is the empty unprompted session with no draft, which by definition has no work to stop and nothing unsent waiting in the composer.
 
 ## Alternatives considered
 

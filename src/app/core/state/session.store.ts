@@ -32,6 +32,7 @@ import type {
 import { RpcError } from '../acp/transport/wire';
 import { ConnectionService } from './connection.service';
 import type { ConnectionRuntime } from './connection-runtime';
+import { DraftStore } from './drafts';
 import { SessionModel } from './session.model';
 import { PersistenceStore } from '../persistence/local-storage';
 
@@ -57,6 +58,7 @@ export interface OpenSession {
 @Injectable({ providedIn: 'root' })
 export class SessionStore {
   private readonly connections = inject(ConnectionService);
+  private readonly drafts = inject(DraftStore);
   private readonly persistence = inject(PersistenceStore);
 
   readonly current = signal<OpenSession | null>(null);
@@ -297,6 +299,8 @@ export class SessionStore {
           title: 'Session not found on this agent',
           detail: 'It may have been deleted.',
         });
+        // The session is gone: its draft has nothing to come back to.
+        this.drafts.clear(connection.id, sessionId);
         // The list is stale; refresh it alongside the error.
         void connection.refresh();
         return;
@@ -437,9 +441,10 @@ export class SessionStore {
    * a session stopped on purpose is stopped by the user (`cancel`). The agent
    * is still waiting on any request the view was showing, so the connection
    * holds them for the next view that opens the session. A session never
-   * prompted and still empty is deleted per the `deleteEmptySessions`
-   * preference (when the agent can delete). Failures are ignored: release is
-   * best effort.
+   * prompted, still empty and holding no draft for this browser is deleted
+   * per the `deleteEmptySessions` preference (when the agent can delete) —
+   * one with a draft stays, because the session is the draft's place to come
+   * back to. Failures are ignored: release is best effort.
    */
   release(): void {
     const open = this.current();
@@ -454,7 +459,12 @@ export class SessionStore {
       return;
     }
     const api = open.connection.sessionApi();
-    const empty = !open.prompted && open.model.entityCount() === 0;
+    // A session this browser holds unsent content for is not empty: the
+    // draft's place to come back to is the session itself.
+    const empty =
+      !open.prompted &&
+      open.model.entityCount() === 0 &&
+      !this.drafts.hasDraft(open.connection.id, open.sessionId);
     const mode = this.persistence.prefs().deleteEmptySessions;
     const canDelete = open.connection.capabilities()?.session.delete === true;
     const shouldDelete =

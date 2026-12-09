@@ -8,7 +8,7 @@ The app is a static page that talks to agents over a WebSocket, and its README p
 
 Two documents, with different owners and different problems. `src/app/core/persistence/` holds both.
 
-**The shared document** (`local-storage.ts`, `localStorage`): connections, display preferences, the subagent cache, the usage cache (the last usage report per session, with its arrival time) and the recent-models list (the model options the user last picked per connection — the one stored choice rather than reported fact; see `recent-models.md`). One per origin; every tab reads and writes it.
+**The shared document** (`local-storage.ts`, `localStorage`): connections, display preferences, the subagent cache, the usage cache (the last usage report per session, with its arrival time), the recent-models list (the model options the user last picked per connection — a stored choice rather than reported fact; see `recent-models.md`) and the unsent draft text per session (words the agent never received; see `persisted-drafts.md`). One per origin; every tab reads and writes it.
 
 - Every change is a `mutate`: a function applied to freshly-read storage, in one synchronous read → apply → write. A tab therefore never writes from a stale base — it merges into whatever the other tabs committed — and two tabs cannot tear the write, because each `mutate` runs as one uninterruptible task.
 - A `storage` listener re-reads the document when another tab writes it, so a tab that only reads follows along without a reload.

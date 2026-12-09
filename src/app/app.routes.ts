@@ -1,5 +1,4 @@
 import { Routes } from '@angular/router';
-import { draftGuard } from './features/session/drafts';
 
 /**
  * The URL map. All state needed to restore a screen is in the URL: nothing
@@ -34,7 +33,6 @@ export const routes: Routes = [
   {
     path: 'c/:connectionId/d/:cwd/s/:sessionId',
     loadComponent: () => import('./features/session/session.page').then((m) => m.SessionPage),
-    canDeactivate: [draftGuard],
   },
   {
     path: 'c/:connectionId/d/:cwd/new',

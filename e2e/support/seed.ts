@@ -74,12 +74,13 @@ export async function seed(
     if (c.expanded) rail.connections[`c-e2e-${i + 1}`] = true;
   });
   const doc: PersistedDoc = {
-    version: 6,
+    version: 7,
     connections,
     prefs: { ...DEFAULT_PREFS, ...(input.prefs ?? {}) },
     subagents: {},
     usage: {},
     recentModels: {},
+    drafts: {},
   };
   const tab: TabDoc = {
     version: 1,

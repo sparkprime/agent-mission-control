@@ -225,11 +225,11 @@ test.describe('settings and persistence', () => {
     const textarea = page.getByLabel('Message');
     await textarea.waitFor({ state: 'visible' });
     await textarea.fill('an unsent draft');
-    // Drafts live in memory only: a reload loses them, honestly. The
+    // The draft text lives in the shared document: a reload keeps it. The
     // reload also closes the app's socket before the new page reconnects.
     allow.socketClose();
     await page.reload();
-    await expect(textarea).toHaveValue('');
+    await expect(textarea).toHaveValue('an unsent draft');
     // The rail expansion state and the connection are restored.
     await expect(rail.connection('fake-v2').section).toHaveAttribute('aria-expanded', 'true');
     await expect(project.sessionRow('Fix auth bug')).toBeVisible();

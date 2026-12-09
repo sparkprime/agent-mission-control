@@ -9,6 +9,7 @@ ConnectionService  (connection.service.ts) one ConnectionRuntime per configured 
 ConnectionRuntime  (connection-runtime.ts) one connection: socket, status, capabilities, session list, subagent associations
 SessionStore       the one session this tab shows, and every action on it
 SessionModel       that session's transcript and state, as signals; fed by the reducers
+drafts             the unsent composer content per session: text in the shared document, images in the tab's memory
 project-index      derives projects from a session list
 ```
 
@@ -16,7 +17,7 @@ State is held in signals, and components read them. They change it only through 
 
 - Projects and sessions are the agent's. `ConnectionRuntime` keeps the session list it was given; `project-index.ts` groups it. Nothing about either is persisted.
 - A `ConnectionRuntime` is shared by the rail (listing) and the session view. Connections open on demand: at load (auto-connect preference, on by default), when a rail row is expanded, or when a session is opened.
-- A tab holds exactly one session. Opening another releases the current one and discards its model; there is no in-tab cache of sessions, and a released session keeps running on the agent. Releasing never stops a session: per ACP, `session/close` stops its work, so nothing navigational sends it. A request the agent makes while no view shows a session is held by the connection, and re-attaches when a view opens the session again. Reopening replays what happened.
+- A tab holds exactly one session. Opening another releases the current one and discards its model; there is no in-tab cache of sessions, and a released session keeps running on the agent. Releasing never stops a session: per ACP, `session/close` stops its work, so nothing navigational sends it. A never-prompted session that holds a draft (`drafts.ts`) is not deleted on leave — the session is the draft's place to come back to. A request the agent makes while no view shows a session is held by the connection, and re-attaches when a view opens the session again. Reopening replays what happened.
 
 ## Opening a session and reconnecting
 

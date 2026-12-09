@@ -17,13 +17,19 @@
  *   options the user last picked per connection. Not a cache of reported
  *   facts: the model a new session should start on is the one thing no agent
  *   can re-provide, because no session exists yet to ask, so the browser
- *   remembers the picks (`docs/decisions/recent-models.md`).
+ *   remembers the picks (`docs/decisions/recent-models.md`);
+ * - the unsent draft text (`PersistedDoc.drafts`), per connection and
+ *   session — the composer's words the agent never received: ACP has no home
+ *   for input until it is sent, so a draft is the browser's to keep
+ *   (`docs/decisions/persisted-drafts.md`). The image attachments queued
+ *   with a draft are not stored: base64 images would eat the quota, so they
+ *   stay in the tab's memory (`core/state/drafts.ts`).
  *
  * Deliberately not stored: session ids, titles, transcripts, a session's
- * config option values, drafts and anything else the agent can re-provide.
- * The recent-models list is the one carve-out: it stores choices, not
- * reported state. The one route-related hint, a session's `cwd`, lives in
- * the URL only. A tab's own
+ * config option values, and anything else the agent can re-provide. The
+ * recent-models list and the draft texts are the carve-outs: choices and
+ * unsent words, not reported state. The one route-related hint, a session's
+ * `cwd`, lives in the URL only. A tab's own
  * view of the app (rail expansion and size, per-block expansion) lives in the
  * tab document (`tab-store.ts`), not here.
  *
@@ -93,7 +99,7 @@ export interface DisplayPreferences {
   collapseToolCalls: boolean;
   /** `true`: Enter sends, Shift+Enter newline. `false`: the reverse. */
   enterToSend: boolean;
-  /** What to do with a never-prompted, empty session on leave. */
+  /** What to do with a never-prompted, empty session on leave; one holding a draft is never a candidate. */
   deleteEmptySessions: 'always' | 'ask' | 'never';
   /** Browser notifications for hidden-tab attention (off until enabled). */
   notifications: boolean;
@@ -165,10 +171,17 @@ export interface PersistedDoc {
   usage: Record<string, Record<string, PersistedUsage>>;
   /** Per connection id: the remembered model picks, newest first, capped. */
   recentModels: Record<string, PersistedModelPick[]>;
+  /**
+   * Per connection id, per session id: the composer's unsent draft text. An
+   * absent entry is an empty draft. Written as the user types
+   * (`core/state/drafts.ts`); cleared when the message is sent or the
+   * session is gone.
+   */
+  drafts: Record<string, Record<string, string>>;
 }
 
 const STORAGE_KEY = 'agent-mission-control:v1';
-const CURRENT_VERSION = 6;
+const CURRENT_VERSION = 7;
 
 function defaultPreferences(): DisplayPreferences {
   return {
@@ -210,6 +223,9 @@ const migrations: Record<number, (doc: Record<string, unknown>) => Record<string
   // v5 → v6: connections gain the acp-demux backend fields.
   // `normalizeDoc` fills them in.
   5: (doc) => ({ ...doc, version: 6 }),
+  // v6 → v7: the document gains the unsent draft texts. `normalizeDoc`
+  // fills them in.
+  6: (doc) => ({ ...doc, version: 7 }),
 };
 
 /** What a `mutate` returns from its function when the change cannot apply. */
@@ -230,6 +246,8 @@ export class PersistenceStore {
   readonly usage = computed(() => this.docInternal().usage);
   /** Remembered model picks, per connection id. */
   readonly recentModels = computed(() => this.docInternal().recentModels);
+  /** Unsent draft texts, per connection id. */
+  readonly drafts = computed(() => this.docInternal().drafts);
 
   private readonly listeners = new Set<(doc: PersistedDoc) => void>();
 
@@ -316,6 +334,7 @@ function freshDoc(): PersistedDoc {
     subagents: {},
     usage: {},
     recentModels: {},
+    drafts: {},
   };
 }
 
@@ -404,6 +423,7 @@ function normalizeDoc(raw: Record<string, unknown>): PersistedDoc {
     subagents: normalizeSubagents(raw.subagents),
     usage: normalizeUsage(raw.usage),
     recentModels: normalizeRecentModels(raw.recentModels),
+    drafts: normalizeDrafts(raw.drafts),
   };
 }
 
@@ -420,6 +440,21 @@ function normalizeRecentModels(raw: unknown): Record<string, PersistedModelPick[
       })
       .filter((pick): pick is PersistedModelPick => pick !== null);
     if (entries.length > 0) out[connectionId] = entries;
+  }
+  return out;
+}
+
+function normalizeDrafts(raw: unknown): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [connectionId, sessions] of Object.entries(raw as Record<string, unknown>)) {
+    if (!sessions || typeof sessions !== 'object' || Array.isArray(sessions)) continue;
+    const entries: Record<string, string> = {};
+    for (const [sessionId, text] of Object.entries(sessions as Record<string, unknown>)) {
+      // An empty text is no draft; storing it would only grow the document.
+      if (typeof text === 'string' && text.length > 0) entries[sessionId] = text;
+    }
+    if (Object.keys(entries).length > 0) out[connectionId] = entries;
   }
   return out;
 }

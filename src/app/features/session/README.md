@@ -38,6 +38,6 @@ Almost nothing is shown before the agent confirms it. The exceptions:
 
 A rename is deliberately not optimistic (see `header/`). A permission answer removes the card at once. An answered question is replaced by its green record in the timeline (`transcript/entities/answer.ts`), which shows the question next to the chosen answer and doubles as a prompt landmark.
 
-## Drafts and leaving
+## Drafts
 
-The composer's draft text and queued image attachments are held in memory only, per session (`DraftStore`): a reload loses them. Leaving a session with either asks for confirmation (`draftGuard`, both in `drafts.ts`).
+The composer's draft text is kept per session in `DraftStore` (`core/state/drafts.ts`), which writes it into the shared document as it is typed: a reload keeps it, and every tab of this browser sees the same words. Queued image attachments stay in the tab's memory — the shared document is no place for base64 images — so unloading with any queued asks before dropping them. Leaving a session asks nothing: the text is stored, the images are keyed by a session that release keeps, because a never-prompted session holding a draft is not deleted on leave. A session deleted from the rail, or one the agent no longer has, takes its draft with it.

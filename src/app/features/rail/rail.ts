@@ -12,6 +12,7 @@ import {
 import { Router, RouterLink } from '@angular/router';
 import { ConnectionService } from '../../core/state/connection.service';
 import type { ConnectionRuntime } from '../../core/state/connection-runtime';
+import { DraftStore } from '../../core/state/drafts';
 import { SessionStore } from '../../core/state/session.store';
 import { MenuService } from '../../ui/menu';
 import { Icon } from '../../ui/icon';
@@ -311,6 +312,7 @@ class RailProject {
 
   private readonly menuService = inject(MenuService);
   private readonly sessionStore = inject(SessionStore);
+  private readonly drafts = inject(DraftStore);
   private readonly router = inject(Router);
   private readonly location = inject(Location);
 
@@ -455,10 +457,15 @@ class RailProject {
         hint: canDelete && !isChild ? undefined : isChild ? 'a subagent session' : 'not supported',
         action: () => {
           const api = runtime.sessionApi();
-          if (!api || !confirm('Delete this session on the agent?')) return;
-          void api
-            .remove(session.sessionId)
-            .then(() => runtime.removeLocalSession(session.sessionId));
+          const question = this.drafts.hasDraft(runtime.id, session.sessionId)
+            ? 'Delete this session on the agent? Its unsent draft goes with it.'
+            : 'Delete this session on the agent?';
+          if (!api || !confirm(question)) return;
+          void api.remove(session.sessionId).then(() => {
+            runtime.removeLocalSession(session.sessionId);
+            // The session is gone: its draft has nothing to come back to.
+            this.drafts.clear(runtime.id, session.sessionId);
+          });
         },
       },
     ]);

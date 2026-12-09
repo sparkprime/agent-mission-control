@@ -16,6 +16,7 @@ The tests themselves. Each file covers one feature area; each test is one small 
 | `activity`                             | a session's status across views and reconnects: rail marks for unseen sessions, reopened models seeded from the last known truth, v1 inference from live evidence and its decay |
 | `scroll`, `prompt-nav`, `long-sessions` | sticky-bottom and restored reading positions; stepping between prompts; large histories and re-replay                    |
 | `composer`, `keyboard`                  | sending, stopping, attachments, slash popover; Enter/Esc/Tab behaviour                                                   |
+| `drafts`                                | the unsent composer text as the browser's own state: kept on leave and reload, shared across tabs, and the cleanup paths  |
 | `permissions`, `config`, `rename`       | permission cards and elicitation forms; config options, modes and commands; renaming a session                           |
 | `subagents`                             | child sessions, announced (spec) and opencode-style (inferred from a tool call)                                          |
 | `settings`                              | preferences, auto-connect, what a reload keeps (including the usage cache), unreadable or old storage; the two documents across two tabs (merge, conflict, per-tab isolation)                                              |

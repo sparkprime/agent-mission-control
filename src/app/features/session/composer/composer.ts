@@ -3,10 +3,13 @@
  *
  * **Sending.** Enter sends and Shift+Enter inserts a newline; with the
  * `enterToSend` preference off the roles swap. Ctrl/Cmd+Enter sends either
- * way. The draft text and its queued images are kept per session in `DraftStore`.
- * A prompt is the draft as one text block followed by the image blocks, and is
- * cleared as soon as it is handed to the store; a failed send is shown beside
- * the toolbar. The placeholder hints at only what the agent offers: `/ for
+ * way. The draft text and its queued images are kept per session in
+ * `DraftStore` (`core/state/drafts.ts`): the text in the shared document, so
+ * a reload keeps it and another tab sees it; the images in this tab's memory,
+ * so unloading with any queued asks before dropping them. A prompt is the
+ * draft as one text block followed by the image blocks, and is cleared as
+ * soon as it is handed to the store; a failed send is shown beside the
+ * toolbar. The placeholder hints at only what the agent offers: `/ for
  * commands` while it lists any, `paste images` while it accepts them.
  *
  * **Sizing.** CSS `field-sizing: content` sizes the input to its text, so
@@ -47,6 +50,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  DestroyRef,
   ElementRef,
   inject,
   input,
@@ -55,8 +59,8 @@ import {
 } from '@angular/core';
 import type { ContentBlock, ImageBlock } from '../../../core/acp/model/types';
 import type { SessionModel } from '../../../core/state/session.model';
+import { DraftStore, type Attachment } from '../../../core/state/drafts';
 import { SessionStore } from '../../../core/state/session.store';
-import { DraftStore, type Attachment } from '../drafts';
 import { PersistenceStore } from '../../../core/persistence/local-storage';
 import { Icon } from '../../../ui/icon';
 import { formatBytes } from '../../../ui/format';
@@ -383,6 +387,19 @@ export class Composer {
   });
 
   readonly open = this.sessionStore.current;
+
+  constructor() {
+    if (typeof window === 'undefined') return;
+    // Queued images are the one draft content an unload still loses — the
+    // text is stored — so the browser's own ask is the honest warning.
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (this.attachments().length === 0) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    inject(DestroyRef).onDestroy(() => window.removeEventListener('beforeunload', beforeUnload));
+  }
 
   /** The subagent association when the open session is somebody's child. */
   protected readonly childOf = computed(() => {
