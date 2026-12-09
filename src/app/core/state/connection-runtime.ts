@@ -68,6 +68,11 @@ export interface ConnectionHost {
  *   cycle this ends the cycle: retrying a demand for credentials the user
  *   must supply cannot succeed.
  *
+ * Every end without a live connection — `error`, `auth-required` or
+ * `disabled` — drops the session list too (`discardSessionList`), so
+ * nothing a failed connection listed shows while it is retried; the next
+ * successful connect fetches the list again.
+ *
  * Reconnect waits 1 s, doubling to a 30 s cap, each wait jittered by +-25%.
  * The ninth consecutive failure stops with `error` until the user presses
  * Reconnect. A successful connect or `reconnect()` resets the count.
@@ -109,7 +114,14 @@ const TOOL_DECAY_MS = 15 * 60_000;
  * connected), status, and paged session list. The rail and the session view
  * share it.
  *
- * The session list is the agent's, fetched in pages and never persisted.
+ * The session list is the agent's, fetched in pages and never persisted; what
+ * it holds was reported by a connection that was ready. A connection that
+ * ends without being ready drops it (`discardSessionList`), so a later
+ * attempt shows nothing until it succeeds again and cannot show the last
+ * connection's projects as if they were current. A reconnect cycle is the
+ * exception: it keeps the list, because the connection that filled it was
+ * ready until the socket dropped and the cycle's success re-verifies it in
+ * place.
  * `refresh` loads the first unfiltered page, which discovers projects and the
  * newest sessions across all of them. Expanding a project loads its
  * `cwd`-filtered first page (`loadProjectSessions`), merged in so a short or
@@ -285,6 +297,7 @@ export class ConnectionRuntime {
       this.status.set('disabled');
       this.reconnectCycleActive = false;
       this.teardownAdapter();
+      this.discardSessionList();
     } else if (this.status() === 'disabled') {
       this.status.set('idle');
       if (this.expanded()) {
@@ -374,7 +387,13 @@ export class ConnectionRuntime {
       this.teardownAdapter();
       this.ticketFailure.set(err instanceof TicketError ? err.failure : null);
       const message = err instanceof Error ? err.message : String(err);
-      if (/auth/i.test(message) && (this.authMethods()?.length ?? 0) > 0) {
+      const authDemand = /auth/i.test(message) && (this.authMethods()?.length ?? 0) > 0;
+      const refused = err instanceof TicketError && isRefusedExchange(err.failure);
+      // Every end of the connection drops the session list, in a cycle or
+      // out; the in-cycle retries below are the exception, and
+      // `discardSessionList` says why they keep it.
+      if (authDemand || refused || !inCycle) this.discardSessionList();
+      if (authDemand) {
         // Terminal inside a cycle or out: the agent demands credentials
         // only the user can supply, so retrying cannot succeed.
         this.reconnectCycleActive = false;
@@ -388,7 +407,7 @@ export class ConnectionRuntime {
       // the next attempt succeed. `error` states the refusal, and the
       // pane's Reconnect button is the way back once the password or the
       // server's allowlist is fixed.
-      if (err instanceof TicketError && isRefusedExchange(err.failure)) {
+      if (refused) {
         this.reconnectCycleActive = false;
         this.status.set('error');
         this.errorText.set(message);
@@ -719,6 +738,7 @@ export class ConnectionRuntime {
       this.reconnectCycleActive = false;
       this.status.set('error');
       this.errorText.set('Reconnect failed repeatedly; press Reconnect to retry.');
+      this.discardSessionList();
       return;
     }
     const attempt = Math.min(this.consecutiveFailures, 6);
@@ -756,14 +776,20 @@ export class ConnectionRuntime {
     }
   }
 
-  /** A pressed Reconnect begins a fresh cycle; the status holds until it ends. */
+  /**
+   * A pressed Reconnect begins a fresh cycle; the status holds until it ends.
+   * A success fetches the list like the expand path does: a cycle begun from
+   * an error starts with the list that the error dropped.
+   */
   reconnect(): void {
     this.consecutiveFailures = 0;
     this.teardownAdapter();
     this.reconnectCycleActive = true;
     this.status.set('reconnecting');
     this.errorText.set(null);
-    void this.ensureReady().catch(() => this.scheduleNextAttempt());
+    void this.ensureReady()
+      .then(() => this.refresh())
+      .catch(() => this.scheduleNextAttempt());
   }
 
   private teardownAdapter(): void {
@@ -929,6 +955,22 @@ export class ConnectionRuntime {
   removeLocalSession(sessionId: string): void {
     this.localSessions.delete(sessionId);
     this.sessions.update((list) => list.filter((s) => s.sessionId !== sessionId));
+  }
+
+  /**
+   * Drop the session list and its cursors: the connection that reported them
+   * has ended without being ready, so a later attempt — `connecting`, a
+   * `reconnecting` cycle begun by a pressed Reconnect — must not show the
+   * last successful connection's projects as if they were current. A cycle
+   * begun by a socket drop keeps the list (the connection was ready until
+   * it dropped, and the cycle's success re-verifies it in place); that path
+   * never calls this. The next `refresh` fetches from empty, and the
+   * sessions this tab created (`localSessions`) re-merge then.
+   */
+  private discardSessionList(): void {
+    this.sessions.set([]);
+    this.unfilteredCursor = null;
+    this.projectCursors.clear();
   }
 
   private mergeSessions(agentList: SessionSummary[]): SessionSummary[] {

@@ -186,6 +186,9 @@ test.describe('connections', () => {
     agent.faults.refuseConnections(false);
     await conn.reconnectButton.click();
     await expect(conn.row).toHaveAttribute('title', /Connected/);
+    // A successful Reconnect fetches the list (the error dropped it), so the
+    // agent's project appears without another nudge.
+    await expect(conn.project('agent-mission-control').node).toBeVisible();
     await settled(page, agent);
   });
 

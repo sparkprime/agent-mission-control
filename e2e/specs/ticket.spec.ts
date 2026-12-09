@@ -94,6 +94,66 @@ test.describe('acp-demux tickets', () => {
     expect(agent.tickets.attempts()).toBe(2);
   });
 
+  test('a retry after a dropped list shows no projects until the connect succeeds', async ({
+    page,
+    agent,
+  }) => {
+    agent.tickets.require('sekret');
+    await seed(page, agent, {
+      connections: [{ profile: 'v2', backend: 'acp-demux', key: 'sekret', expanded: true }],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await expect(conn.row).toHaveAttribute('title', /Connected/);
+    const project = conn.project('agent-mission-control');
+    await expect(project.node).toBeVisible();
+
+    // The server's key changes and the socket drops: the cycle's one attempt
+    // is refused, so the cycle ends at the 401 — and the connection that
+    // filled the list is over, so the list is dropped with it.
+    agent.tickets.require('rotated');
+    agent.faults.dropSockets('now');
+    await expect(conn.errorPane).toContainText('Wrong username or password (401)');
+    expect(agent.tickets.attempts()).toBe(2);
+
+    // From here on the rail must never show a project row: the 401 dropped
+    // the list, so Reconnect's attempt runs on an empty one. The observer
+    // catches the row even between two frames the assertions could miss.
+    const armObserver = () =>
+      page.evaluate(() => {
+        const w = window as { __amcSawProjectRow?: boolean };
+        w.__amcSawProjectRow = false;
+        new MutationObserver(() => {
+          if (document.querySelector('app-rail-project')) w.__amcSawProjectRow = true;
+        }).observe(document.body, { childList: true, subtree: true });
+      });
+    const sawProjectRow = () =>
+      page.evaluate(() => (window as { __amcSawProjectRow?: boolean }).__amcSawProjectRow === true);
+
+    await armObserver();
+    await conn.reconnectButton.click();
+    await expect.poll(() => agent.tickets.attempts()).toBe(3);
+    await expect(conn.errorPane).toContainText('Wrong username or password (401)');
+    expect(await sawProjectRow()).toBe(false);
+
+    // The row click retries through the expand path; same rule.
+    await armObserver();
+    await conn.expandButton.click();
+    await expect.poll(() => agent.tickets.attempts()).toBe(4);
+    await expect(conn.errorPane).toContainText('Wrong username or password (401)');
+    expect(await sawProjectRow()).toBe(false);
+
+    // The key returns and Reconnect succeeds: the success fetches the list
+    // again, and the project row is back.
+    agent.tickets.require('sekret');
+    await conn.reconnectButton.click();
+    await expect(conn.row).toHaveAttribute('title', /Connected/);
+    await expect(project.node).toBeVisible();
+    await settled(page, agent);
+    expect(agent.tickets.attempts()).toBe(5);
+  });
+
   test('a refused origin is stated with both its meanings (403)', async ({ page, agent }) => {
     agent.tickets.require('sekret');
     agent.tickets.refuseOrigin();
