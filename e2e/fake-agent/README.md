@@ -28,7 +28,7 @@ State lives per profile in its brain and survives across sockets within a test, 
 
 ## Tickets
 
-`agent.tickets` models an [acp-demux](https://github.com/sparkprime/acp-demux) server's browser authentication: a keyed connection `POST`s the key as HTTP Basic to `/<profile>/ticket` (`require(key)` turns the endpoint on) and presents the issued single-use, 15-second ticket as the `acp-ticket.<value>` subprotocol, which the upgrade echoes — without the echo a browser fails the handshake, and `silentUpgrade()` makes exactly that case (a backend that is not acp-demux). A wrong key is 401, `refuseOrigin()` is 403, and a plain upgrade against a ticketed server is refused. The username is ignored, as the real server's default is. `issued()` and `redeemed()` count the exchange, and prove the app fetches one ticket per socket and never reuses one.
+`agent.tickets` models an [acp-demux](https://github.com/sparkprime/acp-demux) server's browser authentication: a keyed connection `POST`s the key as HTTP Basic to `/<profile>/ticket` (`require(key)` turns the endpoint on) and presents the issued single-use, 15-second ticket as the `acp-ticket.<value>` subprotocol, which the upgrade echoes — without the echo a browser fails the handshake, and `silentUpgrade()` makes exactly that case (a backend that is not acp-demux). A wrong key is 401, `refuseOrigin()` is 403, and a plain upgrade against a ticketed server is refused. The username is ignored, as the real server's default is. `issued()` and `redeemed()` count the exchange, and prove the app fetches one ticket per socket and never reuses one. `attempts()` counts the `POST`s, refused ones included, and proves a refused key is stated as an error rather than retried.
 
 ## Faults
 

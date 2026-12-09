@@ -80,6 +80,8 @@ export interface TicketsApi {
   issued(): number;
   /** Tickets redeemed by an upgrade so far. */
   redeemed(): number;
+  /** Ticket exchanges attempted so far, issued or refused (preflights excluded). */
+  attempts(): number;
 }
 
 /** Single-use, 15-second tickets bound to the profile path they were issued for. */
@@ -184,6 +186,8 @@ export class FakeAgentServer {
   private ticketKey: string | null = null;
   private refuseTicketOrigin = false;
   private echoTickets = true;
+  /** POSTs to the ticket endpoint so far, whatever they answered. */
+  private ticketAttempts = 0;
 
   private constructor() {
     this.http = http.createServer((req, res) => this.onHttpRequest(req, res));
@@ -222,6 +226,7 @@ export class FakeAgentServer {
       res.end();
       return;
     }
+    this.ticketAttempts += 1;
     const origin = req.headers.origin;
     if (this.refuseTicketOrigin || typeof origin !== 'string') {
       res.writeHead(403);
@@ -400,6 +405,7 @@ export class FakeAgentServer {
     },
     issued: () => this.book.issued,
     redeemed: () => this.book.redeemed,
+    attempts: () => this.ticketAttempts,
   };
 
   private addFault(method: string, action: FaultAction, opts?: Scope): void {
@@ -551,6 +557,7 @@ export class FakeAgentServer {
     this.ticketKey = null;
     this.refuseTicketOrigin = false;
     this.echoTickets = true;
+    this.ticketAttempts = 0;
     this.book.reset();
   }
 

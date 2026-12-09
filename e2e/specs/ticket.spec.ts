@@ -67,6 +67,33 @@ test.describe('acp-demux tickets', () => {
     expect(agent.tickets.issued()).toBe(0);
   });
 
+  test('a wrong password in a reconnect cycle is stated, not retried', async ({ page, agent }) => {
+    agent.tickets.require('sekret');
+    await seed(page, agent, {
+      connections: [{ profile: 'v2', backend: 'acp-demux', key: 'sekret', expanded: true }],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await expect(conn.row).toHaveAttribute('title', /Connected/);
+    await settled(page, agent);
+    expect(agent.tickets.attempts()).toBe(1);
+
+    // The server's key changes, then the socket drops: the cycle's attempt
+    // presents the old key, and the exchange is refused. A retry would
+    // present the same refused key, so the cycle must end at once with the
+    // 401 stated — no backoff spent, no "failed repeatedly".
+    agent.tickets.require('rotated');
+    agent.faults.dropSockets('now');
+    await expect(conn.row).toHaveAttribute('title', /reconnecting/i);
+    await expect(conn.errorPane).toContainText('Wrong username or password (401)');
+    await expect(conn.reconnectButton).toBeVisible();
+    await settled(page, agent);
+    // One exchange bought the socket that dropped; one was refused. The
+    // refusal ended the cycle, so no further fetch happened behind it.
+    expect(agent.tickets.attempts()).toBe(2);
+  });
+
   test('a refused origin is stated with both its meanings (403)', async ({ page, agent }) => {
     agent.tickets.require('sekret');
     agent.tickets.refuseOrigin();

@@ -160,6 +160,10 @@ test.describe('the browse pane', () => {
       'href',
       '/settings',
     );
+    // The demand is terminal: the connect attempt the cycle made — a
+    // v2-shaped initialize, then the v1-shaped fallback — is the last;
+    // nothing reconnects behind the banner.
+    expect(agent.log.count('initialize')).toBe(3);
     await settled(page, agent);
   });
 

@@ -56,10 +56,13 @@ export interface ConnectionHost {
  * - `reconnecting`: a reconnect cycle is running — begun by a socket drop or
  *   a pressed Reconnect. The status holds through the cycle's attempts and
  *   their failures (the row keeps its spinner, the open session stays
- *   `disconnected`) until one succeeds, the retries run out, or the agent
- *   demands authentication.
+ *   `disconnected`) until one succeeds, the retries run out, or a failure a
+ *   retry cannot fix ends the cycle at once: the agent demands
+ *   authentication, or the ticket exchange is refused.
  * - `error`: a connect attempt outside a cycle failed (`errorText` says why),
- *   the agent cannot list sessions, or a cycle's retries ran out.
+ *   the agent cannot list sessions, a cycle's retries ran out, or the ticket
+ *   exchange was refused — wrong credentials or a refused origin, neither of
+ *   which a retry can change.
  * - `auth-required`: a connect failed with a message mentioning
  *   authentication after the agent had advertised auth methods. Inside a
  *   cycle this ends the cycle: retrying a demand for credentials the user
@@ -376,6 +379,18 @@ export class ConnectionRuntime {
         // only the user can supply, so retrying cannot succeed.
         this.reconnectCycleActive = false;
         this.status.set('auth-required');
+        this.errorText.set(message);
+        throw err;
+      }
+      // A refused exchange — wrong credentials (401) or a refused origin
+      // (403) — is terminal the same way: a retry presents the same key to
+      // the same server, so only the user changing the connection can make
+      // the next attempt succeed. `error` states the refusal, and the
+      // pane's Reconnect button is the way back once the password or the
+      // server's allowlist is fixed.
+      if (err instanceof TicketError && isRefusedExchange(err.failure)) {
+        this.reconnectCycleActive = false;
+        this.status.set('error');
         this.errorText.set(message);
         throw err;
       }
@@ -711,8 +726,20 @@ export class ConnectionRuntime {
     const jittered = base * (0.75 + Math.random() * 0.5);
     this.backoffTimer = setTimeout(() => {
       this.backoffTimer = null;
-      void this.ensureReady().catch(() => this.scheduleReconnect());
+      void this.ensureReady().catch(() => this.scheduleNextAttempt());
     }, jittered);
+  }
+
+  /**
+   * The next attempt after a failed one reached the catch of an
+   * `ensureReady` caller — a backoff timer, `ping`, a pressed Reconnect:
+   * only while the cycle is still running. `connect` ends the cycle on the
+   * failures a retry cannot fix, and a catch that re-arms here would
+   * restart what it just ended.
+   */
+  private scheduleNextAttempt(): void {
+    if (!this.reconnectCycleActive) return;
+    this.scheduleReconnect();
   }
 
   /**
@@ -725,7 +752,7 @@ export class ConnectionRuntime {
     if (this.status() === 'reconnecting' && this.backoffTimer) {
       clearTimeout(this.backoffTimer);
       this.backoffTimer = null;
-      void this.ensureReady().catch(() => this.scheduleReconnect());
+      void this.ensureReady().catch(() => this.scheduleNextAttempt());
     }
   }
 
@@ -736,7 +763,7 @@ export class ConnectionRuntime {
     this.reconnectCycleActive = true;
     this.status.set('reconnecting');
     this.errorText.set(null);
-    void this.ensureReady().catch(() => this.scheduleReconnect());
+    void this.ensureReady().catch(() => this.scheduleNextAttempt());
   }
 
   private teardownAdapter(): void {
@@ -983,6 +1010,18 @@ function isWorkEvidence(event: SessionEvent): boolean {
 
 function isNonTerminalToolStatus(status: string): boolean {
   return status === 'pending' || status === 'in_progress' || status === 'paused';
+}
+
+/**
+ * A ticket failure no retry can fix: the server refused this client's key
+ * or origin, and only the user can change either. The other failures stay
+ * retryable — `unreachable` is the transient case a cycle exists to
+ * outlast, and `wrong-backend` may be a proxy answering while the server
+ * restarts — so `connect` ends a cycle on a refusal at once instead of
+ * spending its attempts on it.
+ */
+function isRefusedExchange(failure: TicketFailure): boolean {
+  return failure === 'wrong-credentials' || failure === 'not-allowed';
 }
 
 /** How long an inferred `running` may stay quiet: longer while the newest
