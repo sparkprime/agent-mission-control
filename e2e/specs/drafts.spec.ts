@@ -57,6 +57,29 @@ test.describe('drafts', () => {
     expect(agent.log.count('session/delete')).toBe(0);
   });
 
+  test('leaving a draftless empty session deletes it on the agent', async ({ page, agent }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await conn.expand();
+    const project = conn.project('notes');
+    await project.newSessionLink.click();
+    const session = new SessionPage(page);
+    await session.composer.textarea.waitFor({ state: 'visible' });
+    await expect(project.sessionRow('Untitled')).toBeVisible();
+    // A draft saved the last test's session; without one, the empty session
+    // this tab created is deleted on leave ('deleteEmptySessions: always' is
+    // the seeded preference), its row going with it.
+    const seeded = conn.project('agent-mission-control');
+    await seeded.expand();
+    await seeded.sessionRow('Fix auth bug').click();
+    await expect(session.crumb('Fix auth bug')).toBeVisible();
+    await settled(page, agent);
+    expect(agent.log.count('session/delete')).toBe(1);
+    await expect(project.sessionRow('Untitled')).toHaveCount(0);
+  });
+
   test('a reload keeps the draft and the session that holds it', async ({ page, agent, allow }) => {
     const { session, project } = await newDraftSession(page, agent, 'a message in progress');
     // A reload with nothing but text asks nothing; accept would let a stray

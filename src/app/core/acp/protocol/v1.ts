@@ -30,7 +30,8 @@
  * that was already running when the client attached (a second tab, a reload,
  * a reconnect) is the state layer's to infer from live updates
  * (`core/state/connection-runtime.ts`); v2's `state_update` is the protocol's
- * own answer.
+ * own answer. All of these guesses, and where they fail, are listed in
+ * `docs/decisions/v1-session-state.md`.
  *
  * Whether an agent echoes the user's own prompt back as `user_message_chunk`
  * during a live turn varies by agent; this adapter emits an echo like any

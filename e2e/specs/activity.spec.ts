@@ -206,6 +206,38 @@ test.describe('session activity across views and reconnects', () => {
     await settled(page, agent);
   });
 
+  test('v1: Stop on inferred work releases the composer instead of waiting for an end', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent, { connections: [{ profile: 'v1' }] });
+    await page.goto('/');
+    const { sessionId } = await openSeededSession(page, agent, {
+      profile: 'v1',
+      title: BUSY_TITLE,
+    });
+    const session = new SessionPage(page);
+    agent.push(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'working on it' },
+    });
+    await expect(session.activityPill).toHaveText('Running');
+
+    await session.composer.stop.click();
+    await expect(session.activityPill).toHaveText('Activity unknown');
+    await expect(session.composer.send).toBeVisible();
+    expect(agent.log.count('session/cancel')).toBe(1);
+
+    // The cancelled agent's closing update is not evidence of fresh work.
+    agent.push(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'cancelled' },
+    });
+    await expect(session.composer.send).toBeVisible();
+    await expect(session.activityPill).toHaveText('Activity unknown');
+    await settled(page, agent);
+  });
+
   test('v1: a lost socket leaves the session honestly unknown until work shows again', async ({
     page,
     agent,

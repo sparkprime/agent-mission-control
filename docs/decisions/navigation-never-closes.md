@@ -10,7 +10,7 @@ The protocol has no detach verb. A loaded session stays active on its connection
 
 ## Decision
 
-Releasing a session sends nothing that stops work. `SessionStore.release` unsubscribes the view, hands any request the view was still showing to its connection to hold, and deletes the session only when it was never prompted, is still empty and holds no draft in this browser (the `deleteEmptySessions` preference; `persisted-drafts.md`). `session/close` stays in `SessionApi`, where it describes what the agent can do, but nothing in the UI sends it: a session the user wants stopped is stopped by `cancel`.
+Releasing a session sends nothing that stops work. `SessionStore.release` unsubscribes the view, hands any request the view was still showing to its connection to hold, and deletes the session only when it was never prompted, is still empty, holds no draft in this browser (the `deleteEmptySessions` preference; `persisted-drafts.md`) — and its open completed: a load that fails leaves an empty model, which is the failure's artifact rather than the agent's report of the session, so the tab that never saw the session does not know it to be empty and deletes nothing on that evidence. `session/close` stays in `SessionApi`, where it describes what the agent can do, but nothing in the UI sends it: a session the user wants stopped is stopped by `cancel`.
 
 What a still-active session sends while no view shows it:
 

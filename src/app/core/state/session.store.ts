@@ -46,6 +46,14 @@ export interface OpenSession {
   /** Whether this tab ever sent a prompt to this session; an unprompted empty one may be deleted on release. */
   prompted: boolean;
   /**
+   * Opening did not complete — the connect or the load failed, or the socket
+   * dropped mid-replay. The model is then empty because nothing arrived, not
+   * because the agent reported an empty session: `release` will not delete
+   * the session on its word, and `open` re-opens rather than skipping the
+   * session as one already shown.
+   */
+  openFailed: boolean;
+  /**
    * The ids of the local user messages this tab sent and the agent has not
    * acknowledged yet, oldest first: an agent that queues prompts can hold
    * several, and acknowledges them in order.
@@ -98,10 +106,11 @@ export class SessionStore {
     const alreadyOpen = this.current();
     if (
       alreadyOpen &&
+      !alreadyOpen.openFailed &&
       alreadyOpen.connection.id === connId &&
       alreadyOpen.sessionId === sessionId
     ) {
-      return; // this session is already the open one
+      return; // this session is already the open one — a failed open is not
     }
     this.openError.set(null);
     this.stopping.set(false);
@@ -152,6 +161,7 @@ export class SessionStore {
       model,
       generation: ++this.generation,
       prompted: false,
+      openFailed: false,
       pendingLocalIds: [],
     };
     const superseded = this.current();
@@ -171,6 +181,7 @@ export class SessionStore {
     } catch (err) {
       this.openError.set({ title: 'Could not connect', detail: describeError(err) });
       model.phase.set('error');
+      open.openFailed = true;
     }
   }
 
@@ -204,6 +215,7 @@ export class SessionStore {
       model,
       generation: ++this.generation,
       prompted: false,
+      openFailed: false,
       pendingLocalIds: [],
     };
     // A reopen (reconnect, retry) detaches the superseded session's listeners
@@ -226,6 +238,7 @@ export class SessionStore {
     } catch (err) {
       this.openError.set({ title: 'Could not connect', detail: describeError(err) });
       model.phase.set('error');
+      open.openFailed = true;
       return;
     }
 
@@ -233,6 +246,7 @@ export class SessionStore {
     const api = connection.sessionApi();
     if (!api || !caps) {
       this.openError.set({ title: 'Connection is not ready' });
+      open.openFailed = true;
       return;
     }
 
@@ -285,6 +299,7 @@ export class SessionStore {
         }
       } else {
         this.openError.set({ title: 'This agent cannot reopen sessions' });
+        open.openFailed = true;
       }
     } catch (err) {
       if (isConnectionLost(err)) {
@@ -292,6 +307,7 @@ export class SessionStore {
         // reopens the session.
         model.discardReplay();
         model.markDisconnected();
+        open.openFailed = true;
         return;
       }
       if (isSessionNotFound(err)) {
@@ -303,10 +319,14 @@ export class SessionStore {
         this.drafts.clear(connection.id, sessionId);
         // The list is stale; refresh it alongside the error.
         void connection.refresh();
+        // Not-found is the agent's word — but a message match that can
+        // misfire on a session the agent still has: no delete on its say-so.
+        open.openFailed = true;
         return;
       }
       this.openError.set({ title: 'Could not open the session', detail: describeError(err) });
       model.phase.set('error');
+      open.openFailed = true;
     }
   }
 
@@ -427,6 +447,10 @@ export class SessionStore {
     }
   }
 
+  /**
+   * Re-open the current session — its open failed (`openFailed`), or the
+   * error pane would not be showing a Retry.
+   */
   async retryOpen(): Promise<void> {
     const open = this.current();
     if (open) {
@@ -444,7 +468,10 @@ export class SessionStore {
    * prompted, still empty and holding no draft for this browser is deleted
    * per the `deleteEmptySessions` preference (when the agent can delete) —
    * one with a draft stays, because the session is the draft's place to come
-   * back to. Failures are ignored: release is best effort.
+   * back to, and so does one whose open did not complete (`openFailed`): its
+   * empty model is the failure's artifact, not the agent's report of the
+   * session, and what the tab has not seen it does not know to be empty.
+   * Failures are ignored: release is best effort.
    */
   release(): void {
     const open = this.current();
@@ -460,9 +487,12 @@ export class SessionStore {
     }
     const api = open.connection.sessionApi();
     // A session this browser holds unsent content for is not empty: the
-    // draft's place to come back to is the session itself.
+    // draft's place to come back to is the session itself. Nor is one whose
+    // open did not complete: the empty model of a failed open is the
+    // failure's artifact, not the agent's report of the session.
     const empty =
       !open.prompted &&
+      !open.openFailed &&
       open.model.entityCount() === 0 &&
       !this.drafts.hasDraft(open.connection.id, open.sessionId);
     const mode = this.persistence.prefs().deleteEmptySessions;
@@ -545,6 +575,9 @@ export class SessionStore {
     const assoc = open.connection.subagents.associations().get(open.sessionId);
     if (assoc && !assoc.cancel) return;
     api.cancel(open.sessionId);
+    // Work this client only inferred has no end it can observe, so there is
+    // nothing to wait for: the connection releases it to `unknown`.
+    if (!assoc && open.connection.releaseInferredRunning(open.sessionId)) return;
     this.stopping.set(true);
     // "Stopping…" clears when the agent reports idle (state update on v2,
     // prompt response on v1) — handled in the event subscription.

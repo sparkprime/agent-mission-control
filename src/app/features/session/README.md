@@ -27,7 +27,7 @@ A session that appears in `connection.subagents.associations()` is a subagent ch
 
 ## Stopping
 
-After the user presses Stop the session shows "Stopping…" in both the header pill and the composer until the agent reports idle. For a child, the association's idle report clears it. Both components derive this from `SessionStore.stopping`.
+After the user presses Stop the session shows "Stopping…" in both the header pill and the composer until the agent reports idle. For a child, the association's idle report clears it. Work the client only inferred (a v1 turn another tab or connection started) has no end it can observe, so Stop sends the cancel and releases the session to `unknown` at once instead of waiting (`ConnectionRuntime.releaseInferredRunning`, `docs/decisions/v1-session-state.md`). Both components derive this from `SessionStore.stopping`.
 
 ## Optimistic state
 

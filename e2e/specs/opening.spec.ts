@@ -185,6 +185,69 @@ test.describe('opening a session', () => {
     await expect(session.retryButton).toBeVisible();
   });
 
+  test('a failed open deletes nothing on leave, and the session returns', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    // The open fails the way a broken agent fails — an internal error, not a
+    // not-found: the session exists; the answer does not arrive.
+    agent.faults.error(
+      'session/resume',
+      { code: -32603, message: 'oracle: the model catalog is empty' },
+      { once: true },
+    );
+    await openSeededSession(page, agent, { expectError: true });
+    const session = new SessionPage(page);
+    await expect(session.errorTitle).toContainText('Could not open the session');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    const row = conn.project('agent-mission-control').sessionRow('Fix auth bug');
+    // Leave to another session. The empty model the failure left behind must
+    // not read as an empty session: a release that trusted it would delete
+    // real history on the agent behind the user's back.
+    await openSeededSession(page, agent, { title: 'Refactor transcript rendering' });
+    await settled(page, agent);
+    expect(agent.log.count('session/delete')).toBe(0);
+    // The session was never gone: its row still opens it, and it loads — the
+    // fault was once.
+    await expect(row).toBeVisible();
+    await row.click();
+    const transcript = new Transcript(page);
+    await expect(
+      transcript.userMessage(
+        'The auth test started failing after the last merge. Can you find the regression and fix it?',
+      ),
+    ).toBeVisible();
+    await settled(page, agent);
+    expect(agent.log.count('session/delete')).toBe(0);
+  });
+
+  test('Retry re-opens the session whose open failed', async ({ page, agent }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    agent.faults.error(
+      'session/resume',
+      { code: -32603, message: 'oracle: the model catalog is empty' },
+      { once: true },
+    );
+    await openSeededSession(page, agent, { expectError: true });
+    const session = new SessionPage(page);
+    await expect(session.errorTitle).toContainText('Could not open the session');
+    // The fault was once: the retry re-opens the session for real, and the
+    // re-open's release deletes nothing on the way.
+    await session.retryButton.click();
+    const transcript = new Transcript(page);
+    await expect(
+      transcript.userMessage(
+        'The auth test started failing after the last merge. Can you find the regression and fix it?',
+      ),
+    ).toBeVisible();
+    await settled(page, agent);
+    expect(agent.log.count('session/delete')).toBe(0);
+  });
+
   test('a dropped session/new response surfaces in the add-project dialog', async ({
     page,
     agent,

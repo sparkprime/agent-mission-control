@@ -108,6 +108,12 @@ const EVIDENCE_DECAY_MS = 5 * 60_000;
  * a longer leash.
  */
 const TOOL_DECAY_MS = 15 * 60_000;
+/**
+ * How long after a user's Stop the evidence of work is ignored for that
+ * session: a cancelled agent still emits a few closing updates, and reading
+ * them as fresh work would put the session straight back to `running`.
+ */
+const CANCEL_QUIET_MS = 5_000;
 
 /**
  * One configured connection: its socket and negotiated adapter (while
@@ -143,7 +149,8 @@ const TOOL_DECAY_MS = 15 * 60_000;
  * last reported or inferred state per session, so the rail can mark a session
  * that keeps working while no view shows it, and a reopened model can start
  * from the truth instead of a default. See {@link SessionActivity} and
- * `docs/decisions/runtime-owned-activity.md`.
+ * `docs/decisions/runtime-owned-activity.md`; what is inferred for v1 is
+ * `docs/decisions/v1-session-state.md`.
  */
 export class ConnectionRuntime {
   readonly id: string;
@@ -217,6 +224,8 @@ export class ConnectionRuntime {
   private readonly activityReplayBoundaries = new Set<string>();
   /** Pending demotion timers for inferred `running` entries. */
   private readonly decayTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Sessions whose inferred work was released by Stop, until when (epoch ms). */
+  private readonly cancelQuietUntil = new Map<string, number>();
   private readonly reconnectedCbs: (() => void)[] = [];
   /** Set once the first `connect()` completes; later connects are reconnects. */
   private hasConnectedOnce = false;
@@ -577,6 +586,7 @@ export class ConnectionRuntime {
     // bracketed ancestor gates the child's evidence too.
     if (this.isActivityReplaying(sessionId)) return;
 
+    if (isWorkEvidence(event) && this.inCancelQuiet(sessionId)) return;
     if (!isWorkEvidence(event)) {
       // A non-evidence event re-checks the decay without its timer: the
       // window may have lapsed while nothing arrived.
@@ -668,6 +678,35 @@ export class ConnectionRuntime {
     this.sessionActivity.set(sessionId, { state: 'unknown' });
     this.activityRevision.update((v) => v + 1);
     sub?.onEvent({ sessionId, event: { t: 'activity', state: 'unknown' } });
+  }
+
+  /**
+   * The user pressed Stop on a session whose `running` was inferred. The
+   * turn's end is not observable here — v1 delivers it only to the prompt's
+   * own requester — so waiting for an `idle` would never end: the session
+   * becomes `unknown` at once, and the cancelled agent's closing updates do
+   * not infer it back to `running`. Returns false, changing nothing, when
+   * the state is reported, where the agent's own report ends the wait.
+   */
+  releaseInferredRunning(sessionId: string): boolean {
+    const entry = this.sessionActivity.get(sessionId);
+    if (!entry?.inferred || entry.state !== 'running') return false;
+    this.clearActivityDecay(sessionId);
+    this.sessionActivity.set(sessionId, { state: 'unknown' });
+    this.cancelQuietUntil.set(sessionId, Date.now() + CANCEL_QUIET_MS);
+    this.activityRevision.update((v) => v + 1);
+    this.sessionSubs
+      .get(sessionId)
+      ?.onEvent({ sessionId, event: { t: 'activity', state: 'unknown' } });
+    return true;
+  }
+
+  private inCancelQuiet(sessionId: string): boolean {
+    const until = this.cancelQuietUntil.get(sessionId);
+    if (until === undefined) return false;
+    if (Date.now() < until) return true;
+    this.cancelQuietUntil.delete(sessionId);
+    return false;
   }
 
   /**
