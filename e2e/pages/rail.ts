@@ -120,7 +120,7 @@ export class RailProject {
     return this.sessions.locator('a.session-row').filter({ hasText: title });
   }
 
-  /** The row's "more" button, revealed while the row is hovered or focused. */
+  /** The row's "more" button. */
   sessionActions(title: string): Locator {
     return this.sessions.getByRole('button', { name: `Actions for ${title}` });
   }

@@ -28,7 +28,7 @@ import type { Project } from '../../core/state/project-index';
   imports: [RouterLink, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="proj-row" [class.open]="projectOpen()">
+    <div class="proj-row">
       <button
         type="button"
         class="icon-btn chevron"
@@ -163,32 +163,6 @@ import type { Project } from '../../core/state/project-index';
       border-radius: var(--radius-sm);
       min-height: var(--row-height);
     }
-    .row-action {
-      opacity: 0;
-      pointer-events: none;
-    }
-    .proj-row:hover .row-action,
-    .proj-row:focus-within .row-action,
-    .session-item:hover .row-action,
-    .session-item:focus-within .row-action {
-      opacity: 1;
-      pointer-events: auto;
-    }
-    /* Quiet until the row is in use; always there on touch and for the open project. */
-    .new-session {
-      opacity: 0;
-      transition: opacity 0.12s var(--ease);
-    }
-    .proj-row:hover .new-session,
-    .proj-row:focus-within .new-session,
-    .proj-row.open .new-session {
-      opacity: 1;
-    }
-    @media (hover: none) {
-      .new-session {
-        opacity: 1;
-      }
-    }
     .chevron {
       width: 18px;
       height: 18px;
@@ -221,7 +195,8 @@ import type { Project } from '../../core/state/project-index';
     .session-item {
       position: relative;
     }
-    /* The menu button sits over the row's age, which it replaces while the row is in use. */
+    /* The menu button pins to the row's right edge, always visible; the row's
+     * padding keeps the age clear of it. */
     .session-action {
       position: absolute;
       top: 50%;
@@ -230,28 +205,11 @@ import type { Project } from '../../core/state/project-index';
       width: 22px;
       height: 22px;
     }
-    .session-item:hover .session-time,
-    .session-item:focus-within .session-time {
-      visibility: hidden;
-    }
-    @media (hover: none) {
-      .session-action {
-        opacity: 1;
-        pointer-events: auto;
-      }
-      .session-row {
-        padding-right: 28px;
-      }
-      .session-item:hover .session-time,
-      .session-item:focus-within .session-time {
-        visibility: visible;
-      }
-    }
     .session-row {
       display: flex;
       align-items: center;
       gap: 6px;
-      padding: 2px 8px;
+      padding: 2px 28px 2px 8px;
       min-height: 26px;
       border-radius: var(--radius-sm);
       color: var(--text-muted);
@@ -335,11 +293,6 @@ class RailProject {
 
   constructor() {
     setInterval(() => this.now.set(Date.now()), 60_000);
-  }
-
-  projectOpen(): boolean {
-    const open = this.sessionStore.current();
-    return !!open && open.connection.id === this.runtime().id && open.cwd === this.project().cwd;
   }
 
   /**
@@ -676,15 +629,6 @@ class RailProject {
     }
     .conn-row.disabled .chevron {
       color: var(--text-faint);
-    }
-    .row-action {
-      opacity: 0;
-      pointer-events: none;
-    }
-    .conn-row:hover .row-action,
-    .conn-row:focus-within .row-action {
-      opacity: 1;
-      pointer-events: auto;
     }
     .chevron.danger {
       color: var(--danger);
