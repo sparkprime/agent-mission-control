@@ -72,11 +72,6 @@ export class RailConnection {
     return new RailProject(this.page, this.section, label);
   }
 
-  /** The connection-level "Show older" (the paged `session/list`). */
-  get showOlder(): Locator {
-    return this.section.locator(':scope > button.show-older');
-  }
-
   get addProjectButton(): Locator {
     return this.section.getByRole('button', { name: 'Add project' });
   }

@@ -210,11 +210,9 @@ test.describe('navigation and tabs', () => {
     const rail = new Rail(page);
     const conn = rail.connection('fake-v2');
     await conn.expand();
-    // 14 seeded sessions, five per page: page the unfiltered list until a
-    // session beyond the first page is listed, then take its row's link —
-    // the full address, cwd encoded in the path.
-    await conn.showOlder.click();
-    await conn.showOlder.click();
+    // The refresh follows every `nextCursor`, so the oldest seed — third
+    // page — is listed with the expand. Expand the projects to see its row,
+    // then take its link — the full address, cwd encoded in the path.
     for (const label of ['agent-mission-control', 'ui', 'notes']) {
       await conn.project(label).expand();
     }
@@ -231,16 +229,8 @@ test.describe('navigation and tabs', () => {
     await expect(session.crumb('Audit colour contrast')).toBeVisible();
     await settled(page, agent);
     // The URL alone addressed a session the first list page does not carry:
-    // one resume, and no paging to find it — every `session/list` after the
-    // navigation was a first page (the connection's refresh, the rail's
-    // project loads), never a lookup cursor.
+    // one resume, and no lookup — every `session/list` after the navigation
+    // is the connection's own refresh (cursors and all) or a project load.
     expect(agent.log.count('session/resume', mark)).toBe(1);
-    const listCalls = agent.log
-      .entries()
-      .filter((e) => e.dir === 'in' && e.method === 'session/list' && e.seq > mark);
-    expect(listCalls.length).toBeGreaterThan(0);
-    for (const call of listCalls) {
-      expect((call.params as { cursor?: unknown } | undefined)?.cursor ?? null).toBeNull();
-    }
   });
 });

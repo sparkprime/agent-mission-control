@@ -63,11 +63,13 @@ test.describe('opening a session', () => {
     ).toBeVisible();
     await settled(page, agent);
     // The expected RPC set for a deep-linked load: one initialize
-    // (auto-connect), the auto-connect session/list refresh, and the resume
-    // with replay. Nothing else: the rail expansion is persisted and restored,
-    // so the rail's expand-the-path effect fires no extra refresh.
+    // (auto-connect), the auto-connect session/list refresh — 14 seeded
+    // sessions at five per page, so three `nextCursor` pages followed to
+    // the end — and the resume with replay. Nothing else: the rail expansion
+    // is persisted and restored, so the rail's expand-the-path effect fires
+    // no extra refresh.
     expect(agent.log.count('initialize', mark)).toBe(1);
-    expect(agent.log.count('session/list', mark)).toBe(1);
+    expect(agent.log.count('session/list', mark)).toBe(3);
     expect(agent.log.count('session/resume', mark)).toBe(1);
     expect(agent.log.count('session/new', mark)).toBe(0);
     expect(agent.log.count('session/load', mark)).toBe(0);

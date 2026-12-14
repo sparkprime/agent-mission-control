@@ -554,21 +554,6 @@ class RailProject {
                   @for (project of runtime.projects(); track project.cwd) {
                     <app-rail-project [runtime]="runtime" [project]="project" />
                   }
-                  @if (runtime.hasMore()) {
-                    <button
-                      type="button"
-                      class="show-older"
-                      aria-label="Show older"
-                      title="Show older sessions"
-                      [disabled]="runtime.listing()"
-                      (click)="runtime.loadMore()"
-                    >
-                      @if (runtime.listing()) {
-                        <span class="spinner"></span>
-                      }
-                      More
-                    </button>
-                  }
                 }
               }
             }

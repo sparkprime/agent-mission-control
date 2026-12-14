@@ -115,6 +115,15 @@ const TOOL_DECAY_MS = 15 * 60_000;
  * them as fresh work would put the session straight back to `running`.
  */
 const CANCEL_QUIET_MS = 5_000;
+/**
+ * How many `session/list` pages one refresh follows. A refresh aims for the
+ * whole listing — the rail derives its project nodes from listed rows, and a
+ * newest-first first page can leave an older project without a single one —
+ * and the cap keeps an agent whose cursor never ends from turning the
+ * refresh into an endless loop. A project's own `cwd`-filtered pages
+ * continue past a listing cut off here.
+ */
+const MAX_LIST_PAGES = 100;
 
 /**
  * One configured connection: its socket and negotiated adapter (while
@@ -129,11 +138,13 @@ const CANCEL_QUIET_MS = 5_000;
  * exception: it keeps the list, because the connection that filled it was
  * ready until the socket dropped and the cycle's success re-verifies it in
  * place.
- * `refresh` loads the first unfiltered page, which discovers projects and the
- * newest sessions across all of them. Expanding a project loads its
- * `cwd`-filtered first page (`loadProjectSessions`), merged in so a short or
- * empty page can never blank a project out. "Show older" continues from a
- * cursor, per project or for the whole list. A session created or opened in
+ * `refresh` loads the whole unfiltered listing, every `nextCursor` page, so
+ * every project is discoverable: the rail derives its nodes from listed
+ * rows, and a newest-first first page can leave an older project without a
+ * single one. Expanding a project loads its `cwd`-filtered first page
+ * (`loadProjectSessions`), merged in so a short or empty page can never
+ * blank a project out. "Show older" continues a project's listing from its
+ * cursor. A session created or opened in
  * this tab stays listed even if the agent omits it, since some agents do not
  * list sessions without messages. The list is refreshed when a rail row opens,
  * on window focus (for ready, expanded connections), on request, and after a
@@ -201,7 +212,6 @@ export class ConnectionRuntime {
    * change triggers) report a failure terminally instead of retrying.
    */
   private reconnectCycleActive = false;
-  private unfilteredCursor: string | null = null;
   private readonly projectCursors = new Map<string, string | null>();
   private readonly localSessions = new Map<string, SessionSummary>();
   private readonly sessionSubs = new Map<string, SessionSubscription>();
@@ -870,7 +880,7 @@ export class ConnectionRuntime {
   /** Coalesces concurrent `refresh()` calls: one in-flight list. */
   private refreshInFlight: Promise<void> | null = null;
 
-  /** Reload the first unfiltered page, replacing the list (local sessions are kept). */
+  /** Reload the whole listing, replacing the list (local sessions are kept). */
   refresh(): Promise<void> {
     if (this.refreshInFlight) return this.refreshInFlight;
     const promise = this.refreshOnce().finally(() => {
@@ -885,12 +895,23 @@ export class ConnectionRuntime {
     if (!adapter) return;
     this.listing.set(true);
     try {
-      const result = await adapter.sessionApi.list();
+      // The whole listing, not a first page: a newest-first page spans every
+      // project, so the oldest rows sit beyond it, and a project whose newest
+      // session is that old has no row in the page — no node in the rail, and
+      // nothing to expand into a `cwd`-filtered load. Pages are followed to
+      // the cursor's end, capped by MAX_LIST_PAGES.
+      const listed: SessionSummary[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < MAX_LIST_PAGES; page++) {
+        const result = await adapter.sessionApi.list({ cursor });
+        listed.push(...result.sessions);
+        cursor = result.nextCursor;
+        if (cursor === undefined) break;
+      }
       // The per-project cursors belong to the list being replaced; each
       // project's expand re-establishes its paging.
       this.projectCursors.clear();
-      this.unfilteredCursor = result.nextCursor ?? null;
-      this.sessions.set(this.mergeSessions(result.sessions));
+      this.sessions.set(this.mergeSessions(listed));
     } catch (err) {
       if (!this.isConnectionLost(err)) this.errorText.set(this.describeError(err));
     } finally {
@@ -958,26 +979,6 @@ export class ConnectionRuntime {
     return (this.projectCursors.get(normalizeCwd(cwd)) ?? null) !== null;
   }
 
-  hasMore(): boolean {
-    return this.unfilteredCursor !== null;
-  }
-
-  /** "Show older" at the end of the connection's list. */
-  async loadMore(): Promise<void> {
-    const adapter = await this.ensureReady().catch(() => null);
-    if (!adapter || this.unfilteredCursor === null) return;
-    this.listing.set(true);
-    try {
-      const result = await adapter.sessionApi.list({ cursor: this.unfilteredCursor });
-      this.unfilteredCursor = result.nextCursor ?? null;
-      this.sessions.update((existing) => this.mergeSessions([...existing, ...result.sessions]));
-    } catch (err) {
-      if (!this.isConnectionLost(err)) this.errorText.set(this.describeError(err));
-    } finally {
-      this.listing.set(false);
-    }
-  }
-
   projectKeyOf(cwd: string): string {
     return projectKey(this.id, cwd);
   }
@@ -1027,7 +1028,6 @@ export class ConnectionRuntime {
    */
   private discardSessionList(): void {
     this.sessions.set([]);
-    this.unfilteredCursor = null;
     this.projectCursors.clear();
   }
 

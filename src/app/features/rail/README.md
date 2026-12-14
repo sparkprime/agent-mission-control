@@ -7,7 +7,7 @@ The left-hand tree of every connection, its projects and their sessions. It owns
 - **Connection**: a leading glyph, name, and the agent's name and version once known. Clicking the row toggles expansion. Expanding is what opens a connection's socket (unless auto-connect already did), so on a connection that isn't connected the same click also connects or retries. A disabled connection still expands, to a row offering Enable; it never opens a socket.
 - **Project**: colour-and-initial icon, label (full path as tooltip), a "+" to start a session, and a menu.
 - **Session**: title and relative time, highlighted when it is the one open in this tab. Subagent children nest under their parent row, indented, marked with a bot glyph and one step quieter. They are never root rows.
-- **More**: pages in older sessions, per connection and per project.
+- **More**: pages in a project's older sessions. The connection's own refresh loads its whole listing, so only a project whose `cwd`-filtered pages outlast it needs one.
 
 Settings is not linked from the rail: the shell's brand row owns the Settings link, so the tree takes the rail's full height.
 

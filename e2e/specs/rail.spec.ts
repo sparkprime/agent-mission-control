@@ -124,23 +124,30 @@ test.describe('rail and projects', () => {
     await settled(page, agent);
   });
 
-  test('Show older pages the session list (five per page)', async ({ page, agent }) => {
+  test('the refresh follows every page, so the rail lists every session', async ({
+    page,
+    agent,
+  }) => {
     await seed(page, agent);
     await page.goto('/');
     const rail = new Rail(page);
     const conn = rail.connection('fake-v2');
-    await conn.expand();
-    // 14 seeded sessions, five per page: the connection-level
-    // "Show older" continues the unfiltered list until it runs out.
-    await expect(conn.showOlder).toBeVisible();
     const mark = agent.log.mark();
-    await conn.showOlder.click();
-    await expect(conn.showOlder).toBeVisible();
-    await conn.showOlder.click();
-    await expect(conn.showOlder).toBeHidden();
+    await conn.expand();
     await settled(page, agent);
-    // Exactly the two remaining pages were fetched.
-    expect(agent.log.count('session/list', mark)).toBe(2);
+    // 14 seeded sessions, five per page: the refresh follows every
+    // `nextCursor`, so the whole listing arrives with the expand — the
+    // oldest seed sits on the third page and needs no "Show older". The
+    // connection-level button is gone: a project is derived from listed
+    // rows, so a listing that stopped at a first page could leave an
+    // older project with no node in the rail at all.
+    expect(agent.log.count('session/list', mark)).toBe(3);
+    await expect(conn.section.locator(':scope > button.show-older')).toHaveCount(0);
+    for (const label of ['agent-mission-control', 'ui', 'notes']) {
+      await conn.project(label).expand();
+    }
+    await expect(conn.section.locator('a.session-row')).toHaveCount(14);
+    await settled(page, agent);
   });
 
   test('a failing session list at load is graceful', async ({ page, agent }) => {
@@ -158,7 +165,7 @@ test.describe('rail and projects', () => {
     await settled(page, agent);
   });
 
-  test('a failing second page does not blank the sessions already listed', async ({
+  test('a refresh that fails mid-listing keeps the sessions already listed', async ({
     page,
     agent,
   }) => {
@@ -171,13 +178,13 @@ test.describe('rail and projects', () => {
     await project.expand();
     // The project's first page: every one of its sessions.
     await expect(project.sessions.locator('a.session-row')).toHaveCount(5);
-    // Register the fault mid-flight: the project page loaded fine, the
-    // connection-level continuation fails. The project keeps the sessions it already
-    // listed instead of being blanked.
+    // Register the fault, then refresh: the first page answers, the second
+    // fails. The refresh keeps the whole listing it already had instead of
+    // being blanked by a partial one.
     agent.faults.error('session/list', { code: -32000, message: 'oracle: page 2 failed' });
-    await conn.showOlder.click();
+    await conn.expandButton.click();
+    await conn.expand();
     await expect(project.sessions.locator('a.session-row')).toHaveCount(5);
-    await expect(conn.showOlder).toBeEnabled();
     await settled(page, agent);
   });
 
