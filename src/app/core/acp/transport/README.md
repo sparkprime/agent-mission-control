@@ -3,7 +3,7 @@
 Gets JSON-RPC messages between the app and one agent endpoint, and nothing more. It knows no ACP methods and nothing of the model; `protocol/` builds on it.
 
 - `transport.ts` is the interface: send, an ordered message stream, a `closed` promise.
-- `ws-transport.ts` implements it over a browser WebSocket.
+- `ws-transport.ts` implements it over a browser WebSocket, opening the socket itself so a socket that never opened is the opener's stated failure (`SocketOpenError`), and holds `socketTransport`, the open-socket→`Transport` adapter both transports use.
 - `acp-demux-transport.ts` implements it for an [acp-demux](https://github.com/sparkprime/acp-demux) server: the key-for-ticket exchange and the ticketed socket, plus the opener that picks between it and the plain WebSocket.
 - `rpc-peer.ts` turns a `Transport` into request/response and notification handling for both directions.
 - `wire.ts` holds the JSON-RPC types and the error codes.

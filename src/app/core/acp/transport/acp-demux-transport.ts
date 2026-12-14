@@ -14,14 +14,12 @@
  * call of the returned opener, including each of a negotiation’s retries,
  * repeats fetch and connect.
  *
- * This is the only transport that does not go through the SDK’s
- * `createWebSocketStream`: it opens the socket itself so it can await the
- * handshake, because a refused handshake has a meaning here (see
- * `TicketFailure`) that the caller shows as such.
+ * The socket is opened through `ws-transport.ts`’s `awaitSocketOpen`, so a
+ * refused handshake fails the connect with a meaning (see `TicketFailure`)
+ * that the caller shows as such, rather than as a bare dead socket.
  */
-import type { AnyMessage } from './wire';
 import type { Transport } from './transport';
-import { openWebSocketTransport } from './ws-transport';
+import { awaitSocketOpen, openWebSocketTransport, socketTransport } from './ws-transport';
 
 /** The prefix of the subprotocol a ticket travels as; the server echoes it. */
 export const TICKET_SUBPROTOCOL = 'acp-ticket.';
@@ -35,7 +33,9 @@ export interface TicketCredentials {
 
 /**
  * Each failure of the ticket flow, with the one meaning the UI can state for
- * it:
+ * it. The runtime also reads a plain socket that never opened
+ * (`SocketOpenError`, `ws-transport.ts`) as `unreachable`, the one kind the
+ * two flows share:
  *
  * - `unreachable` — `fetch` threw: the server is unreachable, its
  *   certificate is not trusted in this browser yet (the dialog's and the
@@ -193,103 +193,15 @@ async function openTicketedSocket(
   ticketUrl: string,
 ): Promise<WebSocket> {
   const subprotocol = `${TICKET_SUBPROTOCOL}${ticket}`;
-  const socket = new WebSocket(url, [subprotocol]);
-  const failure = await new Promise<TicketError | null>((resolve) => {
-    const done = (error: TicketError | null) => {
-      socket.removeEventListener('open', onOpen);
-      socket.removeEventListener('error', onFail);
-      socket.removeEventListener('close', onFail);
-      resolve(error);
-    };
-    const onOpen = () => done(null);
-    const onFail = () =>
-      done(
-        new TicketError(
-          'wrong-backend',
-          `The server did not complete the ticketed WebSocket handshake: it is probably not an acp-demux backend (wrong backend type), or it rejected the ticket.`,
-          ticketUrl,
-        ),
-      );
-    socket.addEventListener('open', onOpen);
-    socket.addEventListener('error', onFail);
-    socket.addEventListener('close', onFail);
-  });
-  if (failure) {
-    try {
-      socket.close();
-    } catch {
-      // already dead
-    }
-    throw failure;
-  }
-  return socket;
-}
-
-/**
- * An open `WebSocket` as a `Transport`: one JSON-RPC message per text frame,
- * the framing `transport/README.md` assumes. The socket is open by contract
- * (opened in `openTicketedSocket`), so `send` needs no buffering, and frames
- * after close are dropped — the peer fails its requests through `closed`,
- * never through `send`.
- */
-function socketTransport(socket: WebSocket): Transport {
-  const queue: AnyMessage[] = [];
-  let notify: (() => void) | null = null;
-  let ended = false;
-  let closedResolve: () => void;
-  const closed = new Promise<void>((resolve) => (closedResolve = resolve));
-
-  socket.addEventListener('message', (event) => {
-    if (ended) return;
-    // Anything that is not a JSON-RPC message (a binary frame, say) is
-    // dropped: the far side is assumed to speak the framing above.
-    try {
-      queue.push(JSON.parse(String(event.data)) as AnyMessage);
-    } catch {
-      return;
-    }
-    notify?.();
-  });
-  const onClosed = () => {
-    ended = true;
-    closedResolve();
-    notify?.();
-  };
-  socket.addEventListener('close', onClosed);
-  socket.addEventListener('error', () => {
-    /* 'close' follows */
-  });
-
-  const messages = {
-    async *[Symbol.asyncIterator]() {
-      while (true) {
-        while (queue.length > 0) yield queue.shift()!;
-        if (ended) return;
-        await new Promise<void>((resolve) => {
-          notify = () => {
-            notify = null;
-            resolve();
-          };
-        });
-      }
-    },
-  };
-
-  return {
-    send(message) {
-      if (socket.readyState !== WebSocket.OPEN) return;
-      socket.send(JSON.stringify(message));
-    },
-    messages,
-    closed: closed.then(() => undefined),
-    close() {
-      try {
-        socket.close();
-      } catch {
-        // already closed
-      }
-    },
-  };
+  return awaitSocketOpen(
+    new WebSocket(url, [subprotocol]),
+    () =>
+      new TicketError(
+        'wrong-backend',
+        `The server did not complete the ticketed WebSocket handshake: it is probably not an acp-demux backend (wrong backend type), or it rejected the ticket.`,
+        ticketUrl,
+      ),
+  );
 }
 
 /** `btoa` for any string: encode as UTF-8 first, as the server decodes it. */

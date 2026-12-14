@@ -277,8 +277,11 @@ test.describe('acp-demux tickets', () => {
     const conn = rail.connection('fake-v2');
     await conn.expand();
     // A browser cannot put the Basic header on a WebSocket, so there is
-    // nothing to present: the handshake is refused.
-    await expect(conn.errorPane).toContainText('Connection lost');
+    // nothing to present: the handshake is refused, and a socket that never
+    // opened says so instead of reading "Connection lost".
+    await expect(conn.errorPane).toContainText(
+      'the server is unreachable, or the browser refused the connection',
+    );
     await expect(conn.reconnectButton).toBeVisible();
     await settled(page, agent);
     expect(agent.tickets.issued()).toBe(0);

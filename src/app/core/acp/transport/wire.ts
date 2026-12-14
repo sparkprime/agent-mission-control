@@ -1,8 +1,7 @@
 /**
- * Minimal JSON-RPC 2.0 wire types, structurally compatible with
- * `@agentclientprotocol/sdk`'s `AnyMessage` so SDK streams carry them as they
- * are, plus the error codes ACP uses. Payloads (`params`, `result`, `data`) stay
- * `unknown`: the adapters in `core/acp/protocol` read them defensively.
+ * Minimal JSON-RPC 2.0 wire types, plus the error codes ACP uses. Payloads
+ * (`params`, `result`, `data`) stay `unknown`: the adapters in
+ * `core/acp/protocol` read them defensively.
  */
 export type JsonRpcId = number | string | null;
 

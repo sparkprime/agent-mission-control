@@ -25,6 +25,7 @@ import {
   type TicketCredentials,
   type TicketFailure,
 } from '../acp/transport/acp-demux-transport';
+import { SocketOpenError } from '../acp/transport/ws-transport';
 import { buildProjectIndex, normalizeCwd, projectKey, type Project } from './project-index';
 import { SubagentRegistry } from './subagent-registry';
 import type { PersistedConnection, PersistedSubagent } from '../persistence/local-storage';
@@ -164,11 +165,12 @@ export class ConnectionRuntime {
   readonly listing = signal(false);
   readonly expanded = signal(false);
   /**
-   * The failure of the last ticket exchange, when the connection attempted
-   * one (an acp-demux backend with a key) and it did not succeed. Cleared
-   * on success and teardown; read by `certificateTrustLink`.
+   * The failure of the last connect attempt that never reached the agent: a
+   * refused ticket exchange (an acp-demux backend with a key), or a socket
+   * that never opened (`SocketOpenError`, either backend). Cleared on
+   * success and teardown; read by `certificateTrustLink`.
    */
-  readonly ticketFailure = signal<TicketFailure | null>(null);
+  readonly connectFailure = signal<TicketFailure | null>(null);
   /**
    * Version of `sessionActivity` and `heldRequests`: bumped whenever either
    * changes, so reactive readers (the rail's running and needs-input marks)
@@ -255,13 +257,14 @@ export class ConnectionRuntime {
   /**
    * The `open the server's page` link, offered in the rail's error pane when
    * the last failure may be a certificate this browser has not accepted yet.
-   * Nothing detects the certificate: a failed exchange to a wss:// server is
-   * indistinguishable from an unreachable one, so the link is the remedy a
-   * user can try, not a diagnosis. A wss:// connection only, so a plain
-   * ws:// endpoint never shows it; null every other way.
+   * Nothing detects the certificate: a failed ticket exchange, or a socket
+   * that never opened, to a wss:// endpoint is indistinguishable from an
+   * unreachable server, so the link is the remedy a user can try, not a
+   * diagnosis. `certificateTrustUrl` keeps it to wss:// connections, so a
+   * plain ws:// endpoint never shows it; null every other way.
    */
   readonly certificateTrustLink = computed(() =>
-    this.ticketFailure() === 'unreachable' ? certificateTrustUrl(this.config.url) : null,
+    this.connectFailure() === 'unreachable' ? certificateTrustUrl(this.config.url) : null,
   );
   readonly projects: Signal<Project[]> = computed(() =>
     buildProjectIndex(this.id, this.sessions(), this.subagents.associations()),
@@ -335,6 +338,22 @@ export class ConnectionRuntime {
     }
   }
 
+  /**
+   * Open this row so its failure pane shows: the load-time auto-connect
+   * failed (the service calls this from that path), and a fresh tab starts
+   * with every row collapsed, so without this the failure hides behind a
+   * tinted chevron and a hover. No connect attempt comes with the expansion
+   * — the pane's own Reconnect is the retry path. A connection that did not
+   * end its attempt at `error` or `auth-required` — healthy, disabled, or
+   * cycling, whose status the cycle owns — is left alone.
+   */
+  revealFailure(): void {
+    const status = this.status();
+    if (status !== 'error' && status !== 'auth-required') return;
+    this.expanded.set(true);
+    this.service.setRailConnectionExpanded(this.id, true);
+  }
+
   /** Connect (lazily) and initialize; idempotent. */
   async ensureReady(): Promise<AgentAdapter> {
     if (this.disposed) throw new Error('Connection removed');
@@ -379,7 +398,7 @@ export class ConnectionRuntime {
       this.authMethods.set(adapter.authMethods);
       this.status.set('ready');
       this.errorText.set(null);
-      this.ticketFailure.set(null);
+      this.connectFailure.set(null);
       this.wireAdapter(adapter);
       // `onReconnected` callbacks mean the socket dropped and came back, so
       // they do not fire on the first connect: a session opened while it is in
@@ -394,7 +413,7 @@ export class ConnectionRuntime {
       // adapter down already; this failure belongs to neither.
       if (this.disposed || this.status() === 'disabled') throw err;
       this.teardownAdapter();
-      this.ticketFailure.set(err instanceof TicketError ? err.failure : null);
+      this.connectFailure.set(connectFailureOf(err));
       const message = err instanceof Error ? err.message : String(err);
       const authDemand = /auth/i.test(message) && (this.authMethods()?.length ?? 0) > 0;
       const refused = err instanceof TicketError && isRefusedExchange(err.failure);
@@ -836,7 +855,7 @@ export class ConnectionRuntime {
       clearTimeout(this.backoffTimer);
       this.backoffTimer = null;
     }
-    this.ticketFailure.set(null);
+    this.connectFailure.set(null);
     this.subagents.clearReplays();
     this.heldRequests.clear();
     this.demoteUnobservableActivity();
@@ -1091,6 +1110,17 @@ function isWorkEvidence(event: SessionEvent): boolean {
 
 function isNonTerminalToolStatus(status: string): boolean {
   return status === 'pending' || status === 'in_progress' || status === 'paused';
+}
+
+/**
+ * The pre-agent failure of a connect attempt: a refused ticket exchange, or
+ * a socket that never opened. Every other failure reached the agent, or its
+ * absence, and says so for itself.
+ */
+function connectFailureOf(err: unknown): TicketFailure | null {
+  if (err instanceof TicketError) return err.failure;
+  if (err instanceof SocketOpenError) return 'unreachable';
+  return null;
 }
 
 /**

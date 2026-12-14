@@ -180,8 +180,12 @@ test.describe('connections', () => {
     await page.goto('/');
     const rail = new Rail(page);
     const conn = rail.connection('fake-v2');
-    await conn.expand();
-    await expect(conn.errorPane).toContainText('Connection lost');
+    // The load-time failure opened the row on its own: the pane is where the
+    // failure is stated, and a fresh tab starts collapsed.
+    await expect(conn.section).toHaveAttribute('aria-expanded', 'true');
+    await expect(conn.errorPane).toContainText(
+      'the server is unreachable, or the browser refused the connection',
+    );
     await expect(conn.reconnectButton).toBeVisible();
     agent.faults.refuseConnections(false);
     await conn.reconnectButton.click();
@@ -190,6 +194,49 @@ test.describe('connections', () => {
     // agent's project appears without another nudge.
     await expect(conn.project('agent-mission-control').node).toBeVisible();
     await settled(page, agent);
+  });
+
+  test('a healthy load-time auto-connect leaves the row collapsed', async ({ page, agent }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    // Connected at load, and the row the seed left collapsed stays that way:
+    // opening a row on a failure never grows into opening them always.
+    await expect(conn.row).toHaveAttribute('title', /Connected/);
+    await expect(conn.section).toHaveAttribute('aria-expanded', 'false');
+    await settled(page, agent);
+  });
+
+  test('a plain wss socket that never opened states the certificate and offers the trust link', async ({
+    page,
+    agent,
+  }) => {
+    // A standard backend on a wss:// URL against the plain-http fake: the
+    // TLS handshake fails, which a browser shows exactly like an unreachable
+    // server or a certificate it has not accepted — so the pane names the
+    // certificate and offers the server's own page, the same remedy the
+    // ticketed exchange offers (see ticket.spec.ts).
+    await seed(page, agent, {
+      connections: [{ profile: 'v2', url: agent.url('v2').replace('ws://', 'wss://') }],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    // The load-time failure opened the row on its own: the pane shows without
+    // a click.
+    await expect(conn.section).toHaveAttribute('aria-expanded', 'true');
+    await expect(conn.errorPane).toContainText(
+      'the server is unreachable, or its certificate is not trusted in this browser yet',
+    );
+    // The link opens the server's own page: same host, port and path, https.
+    await expect(conn.trustLink).toHaveAttribute(
+      'href',
+      agent.url('v2').replace('ws://', 'https://'),
+    );
+    await settled(page, agent);
+    // The socket never opened, so nothing reached the agent.
+    expect(agent.log.count('initialize')).toBe(0);
   });
 
   test('a dropped socket reconnects after backoff', async ({ page, agent }) => {
@@ -245,7 +292,9 @@ test.describe('connections', () => {
     await page.goto('/settings');
     const card = connections.card('dead-endpoint');
     await card.testButton.click();
-    await expect(card.matrixError).toContainText(/Connection lost/i);
+    await expect(card.matrixError).toContainText(
+      'the server is unreachable, or the browser refused the connection',
+    );
     await settled(page, agent);
   });
 

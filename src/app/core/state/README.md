@@ -16,7 +16,7 @@ project-index      derives projects from a session list
 State is held in signals, and components read them. They change it only through the methods of these classes.
 
 - Projects and sessions are the agent's. `ConnectionRuntime` keeps the session list it was given; `project-index.ts` groups it. Nothing about either is persisted.
-- A `ConnectionRuntime` is shared by the rail (listing) and the session view. Connections open on demand: at load (auto-connect preference, on by default), when a rail row is expanded, or when a session is opened.
+- A `ConnectionRuntime` is shared by the rail (listing) and the session view. Connections open on demand: at load (auto-connect preference, on by default), when a rail row is expanded, or when a session is opened. A load-time connect that fails terminally opens the row it failed on: a fresh tab starts with every row collapsed, and the row's pane is where the failure is stated.
 - A tab holds exactly one session. Opening another releases the current one and discards its model; there is no in-tab cache of sessions, and a released session keeps running on the agent. Releasing never stops a session: per ACP, `session/close` stops its work, so nothing navigational sends it. A never-prompted session that holds a draft (`drafts.ts`) is not deleted on leave — the session is the draft's place to come back to — and neither is one whose open did not complete: an empty model is then the failure's artifact, not the agent's report. A request the agent makes while no view shows a session is held by the connection, and re-attaches when a view opens the session again. Reopening replays what happened.
 
 ## Opening a session and reconnecting

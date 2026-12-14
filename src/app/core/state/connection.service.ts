@@ -54,7 +54,10 @@ export class ConnectionService implements ConnectionHost {
         void runtime
           .ensureReady()
           .then(() => runtime.refresh())
-          .catch(() => {});
+          // A terminal failure opens its row (the pane states it) — a fresh
+          // tab starts with every row collapsed, so the failure would show
+          // nowhere else.
+          .catch(() => runtime.revealFailure());
       }
     }
     if (typeof window !== 'undefined') {
