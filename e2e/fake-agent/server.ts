@@ -72,6 +72,14 @@ export interface AgentLogApi {
 export interface TicketsApi {
   /** Require this key for the ticket endpoint and a ticketed upgrade. */
   require(key: string): void;
+  /** Accept this bearer token: the server's authenticator validating a minted token. */
+  bearer(token: string): void;
+  /**
+   * Accept any token this server's minter has served: the authenticator
+   * validating its own minter's tokens, for mints whose value a test cannot
+   * name beforehand (the JWT shape answers a fresh token each time).
+   */
+  bearerMinted(): void;
   /** The ticket endpoint answers 403 (origin not allowed). */
   refuseOrigin(): void;
   /** Issue tickets but never echo the subprotocol: a backend that is not acp-demux. */
@@ -82,6 +90,43 @@ export interface TicketsApi {
   redeemed(): number;
   /** Ticket exchanges attempted so far, issued or refused (preflights excluded). */
   attempts(): number;
+}
+
+/**
+ * The shapes the minter can answer: the standard OAuth one; a non-standard
+ * nesting the advanced paths exist to read (`nested`); a token-less one
+ * (`tokenless`, the malformed answer); a JWT that states its expiry in its
+ * own claims and nowhere else (`jwt`, `expiresIn` seconds ahead); and a
+ * bare token that states no lifetime at all (`bare`) — the two the app's
+ * lifetime chain reads after the answer states none.
+ */
+type TokenMintShape = 'standard' | 'nested' | 'tokenless' | 'jwt' | 'bare';
+
+/**
+ * The corp-style token minter, mirroring what a token-endpoint connection
+ * points at: a URL the browser signs in to (here: any request is a signed-in
+ * one, `refuse()` excepted) whose answer carries a bearer token the ticket
+ * endpoint accepts (`tickets.bearer`). The first mint sets a session cookie
+ * and every later mint demands it back, so a mint that arrives without the
+ * browser's credentials is answered as refused — the way the real endpoint
+ * would answer a request that carried no sign-in.
+ */
+export interface TokensApi {
+  /** Serve these tokens in order (the last repeats); `expiresIn` seconds is the stated lifetime. */
+  serve(tokens: string[], options?: { expiresIn?: number; shape?: TokenMintShape }): void;
+  /** Answer 401: the browser is not signed in. */
+  refuse(): void;
+  /** Mints so far, refused ones included. */
+  issued(): number;
+}
+
+/** The minter's configured state; null while no test has turned it on. */
+interface MintState {
+  tokens: string[];
+  expiresIn: number;
+  shape: TokenMintShape;
+  refused: boolean;
+  count: number;
 }
 
 /** Single-use, 15-second tickets bound to the profile path they were issued for. */
@@ -137,6 +182,17 @@ function ticketProfileOf(req: IncomingMessage): Profile | null {
   }
 }
 
+/** The profile a mint request's path (`/<profile>/token`) selects, or null. */
+function tokenProfileOf(req: IncomingMessage): Profile | null {
+  try {
+    const match = /^\/([^/]+)\/token$/.exec(new URL(req.url ?? '/', 'http://e2e').pathname);
+    const profile = match?.[1] as Profile | undefined;
+    return profile && PROFILES.includes(profile) ? profile : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The Sec-WebSocket-Protocol values an upgrade offers, split per line. */
 function subprotocolsOf(req: IncomingMessage): string[] {
   const header = req.headers['sec-websocket-protocol'];
@@ -184,10 +240,18 @@ export class FakeAgentServer {
   private refusing = false;
   /** The key the ticket endpoint demands; null when the server wants none. */
   private ticketKey: string | null = null;
+  /** The bearer token the ticket endpoint accepts; null when the server wants none. */
+  private ticketBearer: string | null = null;
+  /** The ticket endpoint accepts any served token (`tickets.bearerMinted`). */
+  private acceptMintedTokens = false;
+  /** Every token the minter has served, for `acceptMintedTokens` to validate. */
+  private mintedTokens = new Set<string>();
   private refuseTicketOrigin = false;
   private echoTickets = true;
   /** POSTs to the ticket endpoint so far, whatever they answered. */
   private ticketAttempts = 0;
+  /** The token minter; null until a test configures it (`tokens`). */
+  private mint: MintState | null = null;
 
   private constructor() {
     this.http = http.createServer((req, res) => this.onHttpRequest(req, res));
@@ -198,8 +262,8 @@ export class FakeAgentServer {
         return;
       }
       // A ticketed server refuses a plain upgrade: a browser cannot send the
-      // Basic header the key would need, so no ticket means no socket.
-      if (this.ticketKey !== null && !this.redeemUpgradeTicket(req, profile)) {
+      // header a credential would need, so no ticket means no socket.
+      if (this.ticketed() && !this.redeemUpgradeTicket(req, profile)) {
         respondAndDestroy(socket, 401, 'ticket required');
         return;
       }
@@ -207,15 +271,24 @@ export class FakeAgentServer {
     });
   }
 
-  /** The plain-HTTP half of the server: the ticket endpoint, 404 otherwise. */
+  /** The plain-HTTP half of the server: the ticket endpoint, the minter, 404 otherwise. */
   private onHttpRequest(req: IncomingMessage, res: http.ServerResponse): void {
     const profile = ticketProfileOf(req);
-    if (this.ticketKey !== null && profile) {
+    if (profile && this.ticketed()) {
       this.onTicketRequest(req, res, profile);
+      return;
+    }
+    if (tokenProfileOf(req) && this.mint) {
+      this.onMintRequest(req, res);
       return;
     }
     res.writeHead(404);
     res.end();
+  }
+
+  /** The server demands a ticketed socket: a credential is configured. */
+  private ticketed(): boolean {
+    return this.ticketKey !== null || this.ticketBearer !== null || this.acceptMintedTokens;
   }
 
   /** `POST <profile-path>/ticket`: CORS, then the Basic key, then one ticket. */
@@ -238,7 +311,7 @@ export class FakeAgentServer {
       res.end('POST required\n');
       return;
     }
-    if (!this.checkBasic(req)) {
+    if (!this.acceptsTicketCredential(req)) {
       res.writeHead(401);
       res.end('Unauthorized\n');
       return;
@@ -246,6 +319,26 @@ export class FakeAgentServer {
     const ticket = this.book.issue(profile);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ticket, expiresIn: 15 }));
+  }
+
+  /**
+   * The ticket endpoint accepts the configured credential: the key as Basic,
+   * the minted token as Bearer — either when both are configured. With
+   * `bearerMinted()` any token this server's minter served is accepted.
+   */
+  private acceptsTicketCredential(req: IncomingMessage): boolean {
+    if (this.ticketKey !== null && this.checkBasic(req)) return true;
+    if (this.ticketBearer !== null && this.checkBearer(req)) return true;
+    if (this.acceptMintedTokens) {
+      const header = req.headers.authorization;
+      if (
+        typeof header === 'string' &&
+        header.startsWith('Bearer ') &&
+        this.mintedTokens.has(header.slice('Bearer '.length).trim())
+      )
+        return true;
+    }
+    return this.ticketKey === null && this.ticketBearer === null && !this.acceptMintedTokens;
   }
 
   /** The Authorization header carries the key as its Basic password. */
@@ -261,6 +354,68 @@ export class FakeAgentServer {
     const separator = decoded.indexOf(':');
     if (separator < 0) return false;
     return decoded.slice(separator + 1) === this.ticketKey;
+  }
+
+  /** The Authorization header carries the accepted token as its Bearer value. */
+  private checkBearer(req: IncomingMessage): boolean {
+    const header = req.headers.authorization;
+    return (
+      typeof header === 'string' &&
+      header.startsWith('Bearer ') &&
+      header.slice('Bearer '.length).trim() === this.ticketBearer
+    );
+  }
+
+  /** `GET <profile-path>/token`: CORS with credentials, the session cookie, then the token. */
+  private onMintRequest(req: IncomingMessage, res: http.ServerResponse): void {
+    this.cors(req, res);
+    // The browser can only carry the sign-in (a cookie, a Kerberos header)
+    // when the fetch sends its credentials, so the minter answers with
+    // `Allow-Credentials` — and checks that the second mint brings back the
+    // cookie the first one set.
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    const state = this.mint;
+    if (!state) return;
+    state.count += 1;
+    if (state.refused) {
+      res.writeHead(401);
+      res.end('not signed in\n');
+      return;
+    }
+    if (state.count > 1 && !/(?:^|;\s*)amc-mint=1/.test(req.headers.cookie ?? '')) {
+      res.writeHead(401);
+      res.end('no session cookie\n');
+      return;
+    }
+    const served = state.tokens[Math.min(state.count - 1, state.tokens.length - 1)] ?? '';
+    const body = this.mintBody(state, served);
+    // The body's token — not the served input — is what the app will present.
+    const nested = body.data as { accessToken?: unknown } | undefined;
+    const token = [body.access_token, nested?.accessToken].find(
+      (value): value is string => typeof value === 'string',
+    );
+    if (token) this.mintedTokens.add(token);
+    res.setHeader('Set-Cookie', 'amc-mint=1; Path=/');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(body));
+  }
+
+  /** The minter's answer in the configured shape; `expiresIn` seconds is the stated (or JWT-claimed) lifetime. */
+  private mintBody(state: MintState, token: string): Record<string, unknown> {
+    if (state.shape === 'nested') return { data: { accessToken: token, ttl: state.expiresIn } };
+    if (state.shape === 'tokenless') return { ok: true };
+    if (state.shape === 'jwt') {
+      const encode = (claims: object) => Buffer.from(JSON.stringify(claims)).toString('base64url');
+      const exp = Math.floor(Date.now() / 1000) + state.expiresIn;
+      return { access_token: `${encode({ alg: 'none' })}.${encode({ exp })}.jwt` };
+    }
+    if (state.shape === 'bare') return { access_token: token };
+    return { access_token: token, expires_in: state.expiresIn };
   }
 
   /** CORS for the ticket exchange: the app's page origin is allowed. */
@@ -303,12 +458,17 @@ export class FakeAgentServer {
   }
 
   /**
-   * The server's plain-http origin: where the app's ticket exchange goes
-   * (`http://127.0.0.1:<port>`). The off-origin oracle exempts it, as it
-   * exempts the sockets: both are the agent transport.
+   * The server's plain-http origin: where the app's ticket exchange and the
+   * token mint go (`http://127.0.0.1:<port>`). The off-origin oracle exempts
+   * it, as it exempts the sockets: all of it is the agent transport.
    */
   origin(): string {
     return `http://127.0.0.1:${this.port}`;
+  }
+
+  /** `http://127.0.0.1:<port>/<profile>/token`: the minter's URL, as a seeded connection's token endpoint. */
+  tokenUrl(profile: Profile): string {
+    return `http://127.0.0.1:${this.port}/${profile}/token`;
   }
 
   // -- brains ------------------------------------------------------------------
@@ -392,10 +552,16 @@ export class FakeAgentServer {
     },
   };
 
-  /** The acp-demux ticket exchange: `require` turns it on (see `TicketsApi`). */
+  /** The acp-demux ticket exchange: `require` or `bearer` turns it on (see `TicketsApi`). */
   readonly tickets: TicketsApi = {
     require: (key) => {
       this.ticketKey = key;
+    },
+    bearer: (token) => {
+      this.ticketBearer = token;
+    },
+    bearerMinted: () => {
+      this.acceptMintedTokens = true;
     },
     refuseOrigin: () => {
       this.refuseTicketOrigin = true;
@@ -406,6 +572,23 @@ export class FakeAgentServer {
     issued: () => this.book.issued,
     redeemed: () => this.book.redeemed,
     attempts: () => this.ticketAttempts,
+  };
+
+  /** The corp-style token minter a token-endpoint connection points at (see `TokensApi`). */
+  readonly tokens: TokensApi = {
+    serve: (tokens, options) => {
+      this.mint = {
+        tokens,
+        expiresIn: options?.expiresIn ?? 3600,
+        shape: options?.shape ?? 'standard',
+        refused: false,
+        count: 0,
+      };
+    },
+    refuse: () => {
+      this.mint = { tokens: [], expiresIn: 3600, shape: 'standard', refused: true, count: 0 };
+    },
+    issued: () => this.mint?.count ?? 0,
   };
 
   private addFault(method: string, action: FaultAction, opts?: Scope): void {
@@ -555,9 +738,13 @@ export class FakeAgentServer {
     this.brains.clear();
     this.refusing = false;
     this.ticketKey = null;
+    this.ticketBearer = null;
+    this.acceptMintedTokens = false;
+    this.mintedTokens.clear();
     this.refuseTicketOrigin = false;
     this.echoTickets = true;
     this.ticketAttempts = 0;
+    this.mint = null;
     this.book.reset();
   }
 

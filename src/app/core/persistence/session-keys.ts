@@ -1,7 +1,7 @@
 /**
- * The acp-demux keys (the dialog's passwords) that were typed without
- * the *remember the password* consent: this tab's `sessionStorage`, one key
- * per connection id. A
+ * The acp-demux typed secrets — the Basic password, the shared Bearer key —
+ * that were typed without the dialog's *remember* consent: this tab's
+ * `sessionStorage`, one key per connection id. A
  * reload of the tab keeps them; a new tab, or a new browser session, starts
  * without them and asks for the key again (the connection then fails its
  * ticket request until it is re-entered in the dialog). The remembered keys

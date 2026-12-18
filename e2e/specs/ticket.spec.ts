@@ -3,9 +3,10 @@ import { seed } from '../support/seed';
 import { Rail } from '../pages/rail';
 
 /**
- * The acp-demux backend: a password (the server's key) exchanged for a
- * single-use ticket at the server's `POST <path>/ticket`, presented as the
- * `acp-ticket.*` subprotocol. One ticket per socket (reconnects fetch a
+ * The acp-demux backend: a typed credential exchanged for a single-use
+ * ticket at the server's `POST <path>/ticket`, presented as the
+ * `acp-ticket.*` subprotocol — the Basic password, or the shared key sent
+ * whole as the Bearer credential. One ticket per socket (reconnects fetch a
  * fresh one), the failure meanings the dialog and rail state, and the plain
  * socket of a passwordless connection.
  */
@@ -284,6 +285,40 @@ test.describe('acp-demux tickets', () => {
     );
     await expect(conn.reconnectButton).toBeVisible();
     await settled(page, agent);
+    expect(agent.tickets.issued()).toBe(0);
+  });
+
+  test('a shared key buys the ticket as the Bearer credential', async ({ page, agent }) => {
+    agent.tickets.bearer('the-shared-key');
+    await seed(page, agent, {
+      connections: [
+        { profile: 'v2', backend: 'acp-demux', auth: 'shared-key', key: 'the-shared-key' },
+      ],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    await expect(rail.connection('fake-v2').row).toHaveAttribute('title', /Connected/);
+    await settled(page, agent);
+    expect(agent.tickets.issued()).toBe(1);
+    expect(agent.tickets.redeemed()).toBe(1);
+  });
+
+  test('a wrong shared key is stated as the rejected token it is (401)', async ({
+    page,
+    agent,
+  }) => {
+    agent.tickets.bearer('right-key');
+    await seed(page, agent, {
+      connections: [{ profile: 'v2', backend: 'acp-demux', auth: 'shared-key', key: 'wrong-key' }],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await conn.expand();
+    await expect(conn.errorPane).toContainText('The server rejected the token (401)');
+    await settled(page, agent);
+    // The static key has nothing to re-mint — one exchange, one refusal.
+    expect(agent.tickets.attempts()).toBe(1);
     expect(agent.tickets.issued()).toBe(0);
   });
 });

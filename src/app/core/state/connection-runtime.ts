@@ -22,7 +22,7 @@ import {
   certificateTrustUrl,
   transportOpener,
   TicketError,
-  type TicketCredentials,
+  type TicketAuth,
   type TicketFailure,
 } from '../acp/transport/acp-demux-transport';
 import { SocketOpenError } from '../acp/transport/ws-transport';
@@ -40,8 +40,8 @@ export interface ConnectionHost {
   setProjectExpanded(connectionId: string, cwd: string, expanded: boolean): void;
   /** Writes the config; false when the connection was removed elsewhere. */
   updateConnection(config: PersistedConnection): boolean;
-  /** The acp-demux credentials a connect presents; null for a plain socket. */
-  effectiveCredentials(config: PersistedConnection): TicketCredentials | null;
+  /** The acp-demux credential a connect presents; null for a plain socket. */
+  effectiveAuth(config: PersistedConnection): TicketAuth | null;
 }
 
 /**
@@ -391,8 +391,8 @@ export class ConnectionRuntime {
     try {
       // The opener fetches a fresh ticket per socket (single-use as they
       // are), including for each of a negotiation's retries, and is the
-      // plain socket whenever there are no credentials.
-      const openTransport = transportOpener(url, this.service.effectiveCredentials(this.config));
+      // plain socket whenever there is no credential.
+      const openTransport = transportOpener(url, this.service.effectiveAuth(this.config));
       if (!inCycle) this.status.set('initializing');
       const { adapter } = await negotiate(openTransport, (peer) => {
         void peer;
@@ -439,12 +439,13 @@ export class ConnectionRuntime {
         this.errorText.set(message);
         throw err;
       }
-      // A refused exchange — wrong credentials (401) or a refused origin
-      // (403) — is terminal the same way: a retry presents the same key to
-      // the same server, so only the user changing the connection can make
-      // the next attempt succeed. `error` states the refusal, and the
-      // pane's Reconnect button is the way back once the password or the
-      // server's allowlist is fixed.
+      // A refused exchange — wrong credentials (401), a refused origin
+      // (403), or a token endpoint that refuses the browser or answers no
+      // token — is terminal the same way: a retry presents the same
+      // credential to the same server, so only the user changing the
+      // connection can make the next attempt succeed. `error` states the
+      // refusal, and the pane's Reconnect button is the way back once the
+      // password, the token endpoint or the server's allowlist is fixed.
       if (refused) {
         this.reconnectCycleActive = false;
         this.status.set('error');
@@ -1124,15 +1125,21 @@ function connectFailureOf(err: unknown): TicketFailure | null {
 }
 
 /**
- * A ticket failure no retry can fix: the server refused this client's key
- * or origin, and only the user can change either. The other failures stay
- * retryable — `unreachable` is the transient case a cycle exists to
- * outlast, and `wrong-backend` may be a proxy answering while the server
- * restarts — so `connect` ends a cycle on a refusal at once instead of
- * spending its attempts on it.
+ * A ticket failure no retry can fix: the server refused this client's key or
+ * origin, or the token endpoint refused the browser or answered a shape the
+ * configured paths cannot read — only the user can change either. The other
+ * failures stay retryable — `unreachable` and `token-unreachable` are the
+ * transient cases a cycle exists to outlast, and `wrong-backend` may be a
+ * proxy answering while the server restarts — so `connect` ends a cycle on
+ * a refusal at once instead of spending its attempts on it.
  */
 function isRefusedExchange(failure: TicketFailure): boolean {
-  return failure === 'wrong-credentials' || failure === 'not-allowed';
+  return (
+    failure === 'wrong-credentials' ||
+    failure === 'not-allowed' ||
+    failure === 'token-refused' ||
+    failure === 'token-malformed'
+  );
 }
 
 /** How long an inferred `running` may stay quiet: longer while the newest

@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import type {
+  AuthType,
   DisplayPreferences,
   PersistedConnection,
   PersistedDoc,
@@ -44,10 +45,20 @@ export interface SeedInput {
   url?: string;
   /** The acp-demux backend type with seeded credentials (Standard otherwise). */
   backend?: 'acp-demux';
+  /** The acp-demux authentication type (basic when a key is given, none otherwise). */
+  auth?: AuthType;
   /** HTTP Basic username for the acp-demux ticket request. */
   username?: string;
   /** The acp-demux key; seeded keys are remembered ones (they go in the shared document). */
   key?: string;
+  /** The token endpoint's URL (auth token-endpoint). */
+  tokenUrl?: string;
+  /** The JSON path of the minted token in the endpoint's answer. */
+  tokenPath?: string;
+  /** The JSON path of the token's lifetime in seconds. */
+  expiresInPath?: string;
+  /** Minutes to hold a token that states no lifetime. */
+  fallbackMinutes?: number;
 }
 
 export async function seed(
@@ -66,15 +77,20 @@ export async function seed(
     enabled: c.enabled ?? true,
     order: i,
     backend: c.backend ?? 'standard',
+    auth: c.auth ?? (c.key ? 'basic' : 'none'),
     username: c.username ?? '',
     key: c.key ?? '',
+    tokenUrl: c.tokenUrl ?? '',
+    tokenPath: c.tokenPath ?? '',
+    expiresInPath: c.expiresInPath ?? '',
+    fallbackMinutes: c.fallbackMinutes ?? 0,
   }));
   const rail: RailState = { connections: {}, projects: {} };
   inputs.forEach((c, i) => {
     if (c.expanded) rail.connections[`c-e2e-${i + 1}`] = true;
   });
   const doc: PersistedDoc = {
-    version: 7,
+    version: 8,
     connections,
     prefs: { ...DEFAULT_PREFS, ...(input.prefs ?? {}) },
     subagents: {},

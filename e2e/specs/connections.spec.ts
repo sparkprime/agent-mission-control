@@ -326,11 +326,18 @@ test.describe('connections', () => {
     await expect(connections.dialog.usernameField).toBeHidden();
     await expect(connections.dialog.passwordField).toBeHidden();
     await connections.dialog.backendSelect.selectOption('acp-demux');
+    // The Authentication select decides what the acp-demux section shows;
+    // None (the default) keeps it empty.
+    await expect(connections.dialog.authSelect).toBeVisible();
+    await expect(connections.dialog.authSelect).toHaveValue('none');
+    await expect(connections.dialog.usernameField).toBeHidden();
+    await expect(connections.dialog.passwordField).toBeHidden();
+    await connections.dialog.authSelect.selectOption('basic');
     await expect(connections.dialog.usernameField).toBeVisible();
     await expect(connections.dialog.passwordField).toBeVisible();
     // The hint states the selected backend only.
     await expect(connections.dialog.backendHint).toHaveText(
-      'acp-demux serves one agent behind any number of sockets, and can require a username/password.',
+      'acp-demux serves one agent behind any number of sockets, and can require a credential at its ticket endpoint.',
     );
     // The trust link: not for a plain ws:// URL...
     await connections.dialog.urlField.fill('ws://127.0.0.1:4097/acp');
@@ -341,13 +348,86 @@ test.describe('connections', () => {
       'href',
       'https://127.0.0.1:4097/acp',
     );
+    // The shared key trades the pair for one field.
+    await connections.dialog.authSelect.selectOption('shared-key');
+    await expect(connections.dialog.usernameField).toBeHidden();
+    await expect(connections.dialog.passwordField).toBeHidden();
+    await expect(connections.dialog.keyField).toBeVisible();
+    await expect(connections.dialog.rememberKeyCheckbox).toBeVisible();
+    // The token endpoint replaces the typed secret with the URL and the
+    // collapsed Advanced section.
+    await connections.dialog.authSelect.selectOption('token-endpoint');
+    await expect(connections.dialog.usernameField).toBeHidden();
+    await expect(connections.dialog.passwordField).toBeHidden();
+    await expect(connections.dialog.tokenUrlField).toBeVisible();
+    await expect(connections.dialog.advanced).toBeVisible();
+    await expect(connections.dialog.trustLink).toBeVisible();
     // Switching back to Standard hides the section again.
     await connections.dialog.backendSelect.selectOption('standard');
+    await expect(connections.dialog.authSelect).toBeHidden();
     await expect(connections.dialog.passwordField).toBeHidden();
+    await expect(connections.dialog.tokenUrlField).toBeHidden();
     await expect(connections.dialog.trustLink).toBeHidden();
     await expect(connections.dialog.backendHint).toHaveText(
       'Standard covers every plain ACP WebSocket endpoint.',
     );
+  });
+
+  test('the token-endpoint auth saves its config, and Save waits for a valid token URL', async ({
+    page,
+  }) => {
+    const connections = new ConnectionsPage(page);
+    await page.goto('/settings');
+    await connections.addButton.click();
+    await connections.dialog.fill('corp agent', 'ws://127.0.0.1:4097/acp');
+    await connections.dialog.backendSelect.selectOption('acp-demux');
+    await connections.dialog.authSelect.selectOption('token-endpoint');
+    // Save waits for a usable token URL; the hint says what is wrong.
+    await connections.dialog.tokenUrlField.fill('sso.corp.example/token');
+    await expect(connections.dialog.tokenUrlErrorHint).toHaveText(
+      'Must be an http:// or https:// URL.',
+    );
+    await expect(connections.dialog.save).toBeDisabled();
+    await connections.dialog.tokenUrlField.fill('https://sso.corp.example/token');
+    await expect(connections.dialog.tokenUrlErrorHint).toBeHidden();
+    await expect(connections.dialog.save).toBeEnabled();
+    // The collapsed Advanced section carries the non-standard paths.
+    await connections.dialog.openAdvanced();
+    await connections.dialog.tokenPathField.fill('data.accessToken');
+    await connections.dialog.lifetimePathField.fill('data.ttl');
+    await connections.dialog.fallbackMinutesField.fill('90');
+    await connections.dialog.save.click();
+    await expect(connections.dialog.root).toBeHidden();
+
+    const stored = async (): Promise<{
+      connections: Array<{
+        id: string;
+        auth?: string;
+        tokenUrl?: string;
+        tokenPath?: string;
+        expiresInPath?: string;
+        fallbackMinutes?: number;
+        username?: string;
+        key?: string;
+      }>;
+    }> => page.evaluate(() => JSON.parse(localStorage.getItem('agent-mission-control:v1') ?? '{}'));
+    const saved = (await stored()).connections.find((c) => c.name === 'corp agent');
+    expect(saved?.auth).toBe('token-endpoint');
+    expect(saved?.tokenUrl).toBe('https://sso.corp.example/token');
+    expect(saved?.tokenPath).toBe('data.accessToken');
+    expect(saved?.expiresInPath).toBe('data.ttl');
+    expect(saved?.fallbackMinutes).toBe(90);
+    // The other auth's fields carry nothing.
+    expect(saved?.username).toBe('');
+    expect(saved?.key).toBe('');
+
+    // The edit dialog prefills what was saved.
+    await connections.card('corp agent').editButton.click();
+    await expect(connections.dialog.authSelect).toHaveValue('token-endpoint');
+    await expect(connections.dialog.tokenUrlField).toHaveValue('https://sso.corp.example/token');
+    await expect(connections.dialog.tokenPathField).toHaveValue('data.accessToken');
+    await expect(connections.dialog.lifetimePathField).toHaveValue('data.ttl');
+    await expect(connections.dialog.fallbackMinutesField).toHaveValue('90');
   });
 
   test('an acp-demux connection saves, and the password lives where the consent puts it', async ({
@@ -358,6 +438,7 @@ test.describe('connections', () => {
     await connections.addButton.click();
     await connections.dialog.fill('keyed agent', 'ws://127.0.0.1:4097/acp');
     await connections.dialog.backendSelect.selectOption('acp-demux');
+    await connections.dialog.authSelect.selectOption('basic');
     await connections.dialog.usernameField.fill('ada');
     await connections.dialog.passwordField.fill('sekret');
     // Without the consent the password stays out of the shared document: this
@@ -371,6 +452,7 @@ test.describe('connections', () => {
         id: string;
         name: string;
         backend?: string;
+        auth?: string;
         username?: string;
         key?: string;
       }>;
@@ -382,6 +464,7 @@ test.describe('connections', () => {
 
     const saved = (await stored()).connections.find((c) => c.name === 'keyed agent');
     expect(saved?.backend).toBe('acp-demux');
+    expect(saved?.auth).toBe('basic');
     expect(saved?.username).toBe('ada');
     expect(saved?.key).toBe('');
     expect(await sessionKeys()).toMatchObject({ [saved!.id]: 'sekret' });
@@ -401,6 +484,59 @@ test.describe('connections', () => {
     await expect(connections.dialog.root).toBeHidden();
     const remembered = (await stored()).connections.find((c) => c.name === 'keyed agent');
     expect(remembered?.key).toBe('sekret');
+    expect(await sessionKeys()).toEqual({});
+  });
+
+  test('a shared-key connection saves, and the key lives where the consent puts it', async ({
+    page,
+  }) => {
+    const connections = new ConnectionsPage(page);
+    await page.goto('/settings');
+    await connections.addButton.click();
+    await connections.dialog.fill('bearer agent', 'ws://127.0.0.1:4097/acp');
+    await connections.dialog.backendSelect.selectOption('acp-demux');
+    await connections.dialog.authSelect.selectOption('shared-key');
+    await connections.dialog.keyField.fill('tok-123');
+    // Without the consent the key stays out of the shared document: this
+    // tab keeps it in its session store.
+    await connections.dialog.rememberKeyCheckbox.uncheck();
+    await connections.dialog.save.click();
+    await expect(connections.dialog.root).toBeHidden();
+
+    const stored = async (): Promise<{
+      connections: Array<{
+        id: string;
+        name: string;
+        auth?: string;
+        username?: string;
+        key?: string;
+      }>;
+    }> => page.evaluate(() => JSON.parse(localStorage.getItem('agent-mission-control:v1') ?? '{}'));
+    const sessionKeys = async (): Promise<Record<string, string>> =>
+      page.evaluate(() =>
+        JSON.parse(sessionStorage.getItem('agent-mission-control:keys:v1') ?? '{}'),
+      );
+
+    const saved = (await stored()).connections.find((c) => c.name === 'bearer agent');
+    expect(saved?.auth).toBe('shared-key');
+    expect(saved?.username).toBe('');
+    expect(saved?.key).toBe('');
+    expect(await sessionKeys()).toMatchObject({ [saved!.id]: 'tok-123' });
+
+    // The edit dialog prefills what this tab knows, and the checkbox reflects
+    // where the key lives.
+    await connections.card('bearer agent').editButton.click();
+    await expect(connections.dialog.authSelect).toHaveValue('shared-key');
+    await expect(connections.dialog.keyField).toHaveValue('tok-123');
+    await expect(connections.dialog.rememberKeyCheckbox).not.toBeChecked();
+
+    // With the consent the key moves into the shared document and leaves the
+    // session store.
+    await connections.dialog.rememberKeyCheckbox.check();
+    await connections.dialog.save.click();
+    await expect(connections.dialog.root).toBeHidden();
+    const remembered = (await stored()).connections.find((c) => c.name === 'bearer agent');
+    expect(remembered?.key).toBe('tok-123');
     expect(await sessionKeys()).toEqual({});
   });
 

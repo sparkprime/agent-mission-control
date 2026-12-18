@@ -16,6 +16,7 @@ import {
   PersistenceStore,
   conflict,
   newConnectionId,
+  type AuthType,
   type BackendType,
   type PersistedConnection,
   type PersistedDoc,
@@ -25,7 +26,7 @@ import {
 } from '../persistence/local-storage';
 import { clearSessionKey, sessionKeyFor, setSessionKey } from '../persistence/session-keys';
 import { TabStore } from '../persistence/tab-store';
-import type { TicketCredentials } from '../acp/transport/acp-demux-transport';
+import type { TicketAuth } from '../acp/transport/acp-demux-transport';
 
 /**
  * Owns one runtime per configured connection. With the auto-connect preference
@@ -133,21 +134,38 @@ export class ConnectionService implements ConnectionHost {
     enabled: boolean;
     order: number;
     backend: BackendType;
+    auth: AuthType;
     username: string;
     key: string;
     /** The consent that puts the key in the shared document. */
     rememberKey: boolean;
+    tokenUrl: string;
+    tokenPath: string;
+    expiresInPath: string;
+    fallbackMinutes: number | null;
   }): boolean {
     const acpDemux = input.backend === 'acp-demux';
-    const key = acpDemux ? input.key.trim() : '';
+    const auth: AuthType = acpDemux ? input.auth : 'none';
+    const basic = auth === 'basic';
+    const sharedKey = auth === 'shared-key';
+    const tokenEndpoint = auth === 'token-endpoint';
+    const typedKey = basic || sharedKey ? input.key.trim() : '';
     const config = {
       name: input.name.trim() || input.url.trim(),
       url: input.url.trim(),
       enabled: input.enabled,
       order: input.order,
       backend: input.backend,
-      username: acpDemux ? input.username.trim() : '',
-      key: acpDemux && input.rememberKey ? key : '',
+      auth,
+      username: basic ? input.username.trim() : '',
+      key: input.rememberKey ? typedKey : '',
+      tokenUrl: tokenEndpoint ? input.tokenUrl.trim() : '',
+      tokenPath: tokenEndpoint ? input.tokenPath.trim() : '',
+      expiresInPath: tokenEndpoint ? input.expiresInPath.trim() : '',
+      fallbackMinutes:
+        tokenEndpoint && typeof input.fallbackMinutes === 'number' && input.fallbackMinutes > 0
+          ? input.fallbackMinutes
+          : 0,
     };
     const id = input.id || newConnectionId();
     const result = this.persistence.mutate((doc) => {
@@ -165,8 +183,9 @@ export class ConnectionService implements ConnectionHost {
     });
     if (result === conflict) return false;
     // The session key follows the doc: remembered keys leave it, forgotten
-    // ones live in it, and a standard backend has no key at all.
-    if (key && acpDemux && !input.rememberKey) setSessionKey(id, key);
+    // ones live in it, and a way of authenticating that types no key has no
+    // key at all.
+    if (typedKey && (basic || sharedKey) && !input.rememberKey) setSessionKey(id, typedKey);
     else clearSessionKey(id);
     return true;
   }
@@ -189,17 +208,34 @@ export class ConnectionService implements ConnectionHost {
   }
 
   /**
-   * The credentials a connect should present: the acp-demux key from the
-   * shared document when it was remembered, from this tab's session storage
-   * when it was not, and null when there is none or the backend is standard —
-   * a plain socket, no ticket flow. The username is not a secret and always
-   * comes from the document.
+   * The credential a connect should present to the acp-demux ticket
+   * endpoint: the shared key from the shared document when it was
+   * remembered, from this tab's session storage when it was not
+   * (docs/decisions/key-storage.md), or the token endpoint's config — and
+   * null for a plain socket: a standard backend, auth `none`, a typed
+   * credential without a key, or a token endpoint without a URL. The
+   * username and the key are the two stores' meeting; the token endpoint's
+   * fields are no secrets and come straight from the document.
    */
-  effectiveCredentials(config: PersistedConnection): TicketCredentials | null {
+  effectiveAuth(config: PersistedConnection): TicketAuth | null {
     if (config.backend !== 'acp-demux') return null;
-    const key = config.key || sessionKeyFor(config.id);
-    if (!key) return null;
-    return { username: config.username ?? '', key };
+    if (config.auth === 'basic' || config.auth === 'shared-key') {
+      const key = config.key || sessionKeyFor(config.id);
+      if (!key) return null;
+      return config.auth === 'basic'
+        ? { kind: 'basic', username: config.username ?? '', key }
+        : { kind: 'shared-key', key };
+    }
+    if (config.auth === 'token-endpoint' && config.tokenUrl) {
+      return {
+        kind: 'token-endpoint',
+        tokenUrl: config.tokenUrl,
+        tokenPath: config.tokenPath ?? '',
+        expiresInPath: config.expiresInPath ?? '',
+        fallbackMinutes: config.fallbackMinutes ?? 0,
+      };
+    }
+    return null;
   }
 
   removeConnection(id: string): void {
@@ -405,8 +441,13 @@ function sameConfig(a: PersistedConnection, b: PersistedConnection): boolean {
     a.enabled === b.enabled &&
     a.order === b.order &&
     a.backend === b.backend &&
+    a.auth === b.auth &&
     a.username === b.username &&
-    a.key === b.key
+    a.key === b.key &&
+    a.tokenUrl === b.tokenUrl &&
+    a.tokenPath === b.tokenPath &&
+    a.expiresInPath === b.expiresInPath &&
+    a.fallbackMinutes === b.fallbackMinutes
   );
 }
 

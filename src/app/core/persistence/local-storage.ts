@@ -3,11 +3,15 @@
  * key, shared by every tab of this origin.
  *
  * - connections: id, name, URL, enabled flag and order, the backend type
- *   (standard or acp-demux), and the acp-demux credentials: the
- *   username, plus the key (the dialog's password) when the *remember the
- *   password* consent put it in this shared document
- *   (docs/decisions/key-storage.md); without the consent the key lives in
- *   this tab's sessionStorage (session-keys.ts) instead,
+ *   (standard or acp-demux), and the acp-demux authentication: the type
+ *   (none, HTTP Basic, shared key, or token endpoint), the typed secrets —
+ *   the Basic password, the shared Bearer key — in this shared document
+ *   only behind the *remember the password* consent
+ *   (docs/decisions/key-storage.md), in this tab's sessionStorage otherwise
+ *   (session-keys.ts) — and the token endpoint's URL and reading fields,
+ *   none of which is a secret. The token the endpoint mints is a secret and
+ *   is never stored: it lives in the tab's memory
+ *   (core/acp/transport/token-endpoint.ts).
  * - display preferences;
  * - the subagent cache (`PersistedSubagent`) and the usage cache
  *   (`PersistedUsage`) — the two exceptions to "the agent re-provides
@@ -73,6 +77,16 @@ import type { Cost } from '../acp/model/types';
  */
 export type BackendType = 'standard' | 'acp-demux';
 
+/**
+ * How a connection proves itself to the acp-demux ticket endpoint. The
+ * standard backend authenticates by URL only, so its connections carry
+ * `none`. `basic` is a typed pair; `shared-key` is one key typed whole,
+ * presented as the Bearer credential — the static token where
+ * `token-endpoint` (`docs/decisions/token-endpoint-auth.md`) mints one
+ * from a URL the browser signs in to.
+ */
+export type AuthType = 'none' | 'basic' | 'shared-key' | 'token-endpoint';
+
 export interface PersistedConnection {
   id: string;
   name: string;
@@ -80,16 +94,26 @@ export interface PersistedConnection {
   enabled: boolean;
   order: number;
   backend: BackendType;
+  /** Which of the acp-demux credentials this connection presents. */
+  auth: AuthType;
   /** HTTP Basic username for the acp-demux ticket request; '' when none. */
   username: string;
   /**
-   * The acp-demux key (the dialog's password), when the *remember the
-   * password* consent put it here. A key typed without the consent lives in
-   * this tab's `sessionStorage` only (`session-keys.ts`);
-   * either way `ConnectionService.effectiveCredentials` is where the two
-   * stores meet.
+   * The typed secret — the Basic password, or the shared key presented as
+   * Bearer — when the *remember the password* consent put it here. One
+   * typed without the consent lives in this tab's `sessionStorage` only
+   * (`session-keys.ts`); either way `ConnectionService.effectiveAuth`
+   * is where the two stores meet.
    */
   key: string;
+  /** The URL whose answer carries the token (`auth: 'token-endpoint'`); not a secret. */
+  tokenUrl: string;
+  /** The JSON path of the minted token in the endpoint's answer; '' is OAuth's `access_token`. */
+  tokenPath: string;
+  /** The JSON path of the token's lifetime in seconds; '' is OAuth's `expires_in`. */
+  expiresInPath: string;
+  /** Minutes to hold a token that states no lifetime anywhere; 0 is the default. */
+  fallbackMinutes: number;
 }
 
 export interface DisplayPreferences {
@@ -181,7 +205,7 @@ export interface PersistedDoc {
 }
 
 const STORAGE_KEY = 'agent-mission-control:v1';
-const CURRENT_VERSION = 7;
+const CURRENT_VERSION = 8;
 
 function defaultPreferences(): DisplayPreferences {
   return {
@@ -226,6 +250,10 @@ const migrations: Record<number, (doc: Record<string, unknown>) => Record<string
   // v6 → v7: the document gains the unsent draft texts. `normalizeDoc`
   // fills them in.
   6: (doc) => ({ ...doc, version: 7 }),
+  // v7 → v8: connections gain the acp-demux authentication type and the
+  // token endpoint's fields. `normalizeDoc` fills them in (a stored key
+  // reads as `basic`, everything else as `none`).
+  7: (doc) => ({ ...doc, version: 8 }),
 };
 
 /** What a `mutate` returns from its function when the change cannot apply. */
@@ -395,6 +423,16 @@ function normalizeUsage(raw: unknown): Record<string, Record<string, PersistedUs
   return out;
 }
 
+/**
+ * The auth type of a stored connection: the stored field when it is one,
+ * else what a document before the field had — a key means `basic`, no key
+ * means `none`.
+ */
+function normalizeAuth(o: Record<string, unknown>): AuthType {
+  if (o.auth === 'basic' || o.auth === 'shared-key' || o.auth === 'token-endpoint') return o.auth;
+  return typeof o.key === 'string' && o.key ? 'basic' : 'none';
+}
+
 function normalizeDoc(raw: Record<string, unknown>): PersistedDoc {
   const fallback = freshDoc();
   const connections = Array.isArray(raw.connections)
@@ -409,8 +447,16 @@ function normalizeDoc(raw: Record<string, unknown>): PersistedDoc {
             enabled: o.enabled !== false,
             order: typeof o.order === 'number' ? o.order : 0,
             backend: o.backend === 'acp-demux' ? 'acp-demux' : 'standard',
+            auth: normalizeAuth(o),
             username: typeof o.username === 'string' ? o.username : '',
             key: typeof o.key === 'string' ? o.key : '',
+            tokenUrl: typeof o.tokenUrl === 'string' ? o.tokenUrl : '',
+            tokenPath: typeof o.tokenPath === 'string' ? o.tokenPath : '',
+            expiresInPath: typeof o.expiresInPath === 'string' ? o.expiresInPath : '',
+            fallbackMinutes:
+              typeof o.fallbackMinutes === 'number' && o.fallbackMinutes > 0
+                ? o.fallbackMinutes
+                : 0,
           } satisfies PersistedConnection;
         })
         .filter((c): c is PersistedConnection => c !== null)

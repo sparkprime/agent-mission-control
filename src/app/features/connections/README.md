@@ -23,11 +23,22 @@ There is no login flow. If connecting fails with an authentication error from an
 The dialog's Backend select decides how the URL is reached:
 
 - **Standard ACP WebSocket** — the default: a plain socket, no subprotocol. Covers every `websocketd`-style backend; the dialog's websocketd recipes show only for it.
-- **acp-demux** — a server that keeps one agent behind any number of sockets and can require a username/password. It reveals the username and password fields and the *open the server's page* link. The dialog's “password” is the server's shared key (`--key-file` / `ACP_DEMUX_KEY` in the server's own words): the word users know for the pair. Both fields are optional, and a connection without a password skips the exchange and opens a plain socket, whatever the backend type. Tickets are not standard ACP, so the type is explicit rather than guessed: against a standard backend the ticketed handshake fails.
+- **acp-demux** — a server that keeps one agent behind any number of sockets and can demand a credential at its ticket endpoint. It reveals the Authentication select and the *open the server's page* link. Tickets are not standard ACP, so the type is explicit rather than guessed: against a standard backend the ticketed handshake fails.
 
-The password travels as the HTTP Basic password on `fetch`, which can send headers where a WebSocket cannot: the acp-demux server exchanges it for a one-time ticket, which the socket presents as the `acp-ticket.*` subprotocol. The ticket URL is derived from the connection URL, so there is nothing extra to configure. The failures of the exchange state their meanings (unreachable, wrong credentials, refused origin, wrong backend) in the error text — the meanings come from `core/acp/transport/acp-demux-transport.ts`.
+### acp-demux authentication
 
-A password is a secret: the *remember the password* checkbox is the consent that stores it in the shared document; without it, it lives in this tab's session storage and a new tab asks for it again (`docs/decisions/key-storage.md`).
+The Authentication select picks the credential a connection presents. A browser cannot put a header on a WebSocket, so whichever is chosen travels by `fetch` — which can send any header — to the server's `/ticket`, exchanged there for a one-time ticket the socket presents as the `acp-ticket.*` subprotocol. The ticket URL is derived from the connection URL, so there is nothing extra to configure.
+
+- **None** — a plain socket, no exchange. A server that wants a credential refuses it at the handshake.
+- **HTTP Basic** — the username and password fields. The dialog's "password" is the server's shared key (`--key-file` / `ACP_DEMUX_KEY` in the server's own words): the word users know for the pair. Both fields are optional, and a connection without a password opens the plain socket of None, whatever the backend type.
+- **Shared key (Bearer)** — one field: the key, sent whole as the Bearer credential. For an authenticator that validates a static token instead of a Basic pair — the same exchange, a differently framed secret.
+- **Token endpoint (browser sign-in)** — a URL whose answer carries a bearer token (`docs/decisions/token-endpoint-auth.md`). The browser signs in to it by its own means — Kerberos via the OS, a client certificate, an existing session — and without interaction: a login page cannot be answered inside a `fetch`, so an endpoint that wants one is stated as a failure, not prompted for. The answer's token is read at the OAuth paths by default; the collapsed Advanced section holds a token path, a lifetime path and a fallback lifetime for minters that answer in a shape of their own.
+
+The token is held in the tab's memory for the lifetime the answer stated, one entry per endpoint URL shared by every connection that mints from it, and re-minted silently afterwards — so a reload costs one request, not a re-login. A token the ticket endpoint rejects is re-minted once (a rotation this browser may have missed); a second rejection is stated.
+
+The failures of the exchange state their meanings in the error text — unreachable, wrong credentials, refused origin, wrong backend, and the mint's own unreachable, refused and no-token — the meanings come from `core/acp/transport/acp-demux-transport.ts`.
+
+A typed secret — the Basic password, the shared key — is gated by its section's *remember* checkbox: the consent that stores it in the shared document; without it, it lives in this tab's session storage and a new tab asks for it again (`docs/decisions/key-storage.md`). A minted token is a secret too, and is never stored at all: the endpoint re-mints it silently, so there is nothing to remember (`core/acp/transport/token-endpoint.ts`).
 
 For `wss://` URLs the dialog links to the server's own page, and the rail's error pane offers the same link when an exchange failed the way an untrusted certificate fails. Nothing detects a self-signed certificate — a failed `fetch` to a `wss://` server is indistinguishable from an unreachable one — so the link, which opens the page a certificate has to be accepted on, is a remedy to try, not a diagnosis.
 

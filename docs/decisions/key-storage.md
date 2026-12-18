@@ -2,7 +2,7 @@
 
 ## Context
 
-An [acp-demux](https://github.com/sparkprime/acp-demux) server can require a shared key (`--key-file` / `ACP_DEMUX_KEY`). A browser cannot put an `Authorization` header on a WebSocket, so the key travels by a `POST /ticket` fetch that can (`core/acp/transport/acp-demux-transport.ts`), and the connection needs the key again on every reconnect — reload, wake, backoff — which this app does often by design.
+An [acp-demux](https://github.com/sparkprime/acp-demux) server can require a typed credential: a Basic password (the server's own shared key, `--key-file` / `ACP_DEMUX_KEY`) or a static token presented as Bearer. A browser cannot put an `Authorization` header on a WebSocket, so either travels by a `POST /ticket` fetch that can (`core/acp/transport/acp-demux-transport.ts`), and the connection needs it again on every reconnect — reload, wake, backoff — which this app does often by design.
 
 Two places can hold it between page loads:
 
@@ -11,12 +11,12 @@ Two places can hold it between page loads:
 
 ## Decision
 
-The connections dialog's **remember the password** checkbox decides, and `ConnectionService.saveConnection` is the one writer. (The dialog says *password* because that is the pair users know; the server's own docs say *key* — `--key-file` / `ACP_DEMUX_KEY` — and the two words name the same secret.)
+The connections dialog's **remember** checkbox decides, and `ConnectionService.saveConnection` is the one writer. Each authentication section words its own: *remember the password* for the Basic pair (the pair users know), *remember the key* for the shared Bearer key. The same consent either way.
 
 - **checked** — the key goes into the shared document (`PersistedConnection.key`): shared across tabs, kept across browser sessions. It is consent given once, for this connection, and revocable by the same checkbox.
 - **unchecked (the default)** — the key goes into this tab's `sessionStorage` only (`session-keys.ts`). A reload of the tab reconnects without asking; a new tab or browser session starts without the key, and its connection fails the ticket exchange until the key is re-entered in the dialog. The server does not mind: a reconnect is a fresh ticket either way.
 
-Either way the key lives in exactly one place: saving with the consent moves it out of the session store, saving without it moves it back, and clearing the field clears both. The username is not a secret and always lives in the shared document; `effectiveCredentials` is where the two stores meet a connect.
+Either way the key lives in exactly one place: saving with the consent moves it out of the session store, saving without it moves it back, and clearing the field clears both. The Basic username is not a secret and always lives in the shared document; `ConnectionService.effectiveAuth` is where the two stores meet a connect.
 
 ## Alternatives considered
 

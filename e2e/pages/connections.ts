@@ -44,8 +44,16 @@ export class ConnectionDialog {
   }
 
   get backendHint(): Locator {
-    // The only select in the dialog is the Backend one; its hint follows it.
-    return this.root.locator('select ~ .hint');
+    // Scoped to the Backend field: the Authentication select has a hint too.
+    return this.root.locator('label.field', { hasText: 'Backend' }).locator('.hint');
+  }
+
+  get authSelect(): Locator {
+    return this.root.getByLabel('Authentication');
+  }
+
+  get authHint(): Locator {
+    return this.root.locator('label.field', { hasText: 'Authentication' }).locator('.hint');
   }
 
   get usernameField(): Locator {
@@ -63,9 +71,49 @@ export class ConnectionDialog {
     return this.root.getByRole('checkbox', { name: /Remember the password/ });
   }
 
+  get keyField(): Locator {
+    // Exact: the Authentication select's label says "key" in its option and hint.
+    return this.root.getByLabel('Key', { exact: true });
+  }
+
+  get rememberKeyCheckbox(): Locator {
+    return this.root.getByRole('checkbox', { name: /Remember the key/ });
+  }
+
   /** The "open the server's page" link (wss:// URLs, acp-demux backend). */
   get trustLink(): Locator {
     return this.root.getByRole('link', { name: /Open the server's page/ });
+  }
+
+  get tokenUrlField(): Locator {
+    return this.root.getByLabel('Token URL');
+  }
+
+  get tokenUrlErrorHint(): Locator {
+    return this.root.locator('label.field', { hasText: 'Token URL' }).locator('.hint.danger-text');
+  }
+
+  /** The collapsed Advanced section of the token endpoint auth. */
+  get advanced(): Locator {
+    return this.root.locator('details.advanced');
+  }
+
+  /** Open the Advanced section; its fields are hidden until it is. */
+  async openAdvanced(): Promise<void> {
+    const open = await this.advanced.evaluate((el) => (el as HTMLDetailsElement).open);
+    if (!open) await this.advanced.locator('summary').click();
+  }
+
+  get tokenPathField(): Locator {
+    return this.root.getByLabel('Token JSON path');
+  }
+
+  get lifetimePathField(): Locator {
+    return this.root.getByLabel('Lifetime JSON path');
+  }
+
+  get fallbackMinutesField(): Locator {
+    return this.root.getByLabel('Fallback lifetime (minutes)');
   }
 
   async fill(name: string, url: string): Promise<void> {

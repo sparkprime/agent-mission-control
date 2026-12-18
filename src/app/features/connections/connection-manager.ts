@@ -16,10 +16,12 @@ import { Icon } from '../../ui/icon';
 import { MenuService } from '../../ui/menu';
 import { isInsecureNonLoopback, isValidConnectionUrl } from '../../core/acp/transport/ws-transport';
 import { certificateTrustUrl, transportOpener } from '../../core/acp/transport/acp-demux-transport';
+import { isValidTokenUrl } from '../../core/acp/transport/token-endpoint';
 import { negotiate } from '../../core/acp/protocol/negotiate';
 import type { AgentCapabilities, AuthMethod } from '../../core/acp/model/types';
 import {
   PersistenceStore,
+  type AuthType,
   type BackendType,
   type DisplayPreferences,
 } from '../../core/persistence/local-storage';
@@ -54,10 +56,22 @@ interface ConnectionDraft {
   enabled: boolean;
   order: number;
   backend: BackendType;
+  /** Which acp-demux credential the connection presents; `none` opens a plain socket. */
+  auth: AuthType;
+  /** The HTTP Basic username (`basic` only). */
   username: string;
+  /** The typed secret: the Basic password, or the whole shared Bearer key. */
   key: string;
   /** The consent that stores the key in the shared document. */
   rememberKey: boolean;
+  /** The URL whose answer carries the token (auth `token-endpoint`). */
+  tokenUrl: string;
+  /** The JSON path of the token in the answer; '' is OAuth's `access_token`. */
+  tokenPath: string;
+  /** The JSON path of the token's lifetime in seconds; '' is OAuth's `expires_in`. */
+  expiresInPath: string;
+  /** Minutes to hold a token that states no lifetime; null is the default. */
+  fallbackMinutes: number | null;
 }
 
 /**
@@ -346,41 +360,151 @@ class CapabilityMatrix {
               @if (draft.backend === 'acp-demux') {
                 <span class="hint">
                   acp-demux serves one agent behind any number of sockets, and can require a
-                  username/password.
+                  credential at its ticket endpoint.
                 </span>
               }
             </label>
             @if (draft.backend === 'acp-demux') {
               <label class="field">
-                <span class="label-text">Username</span>
-                <input
-                  class="input"
-                  autocomplete="off"
-                  [value]="draft.username"
-                  (input)="patchDraft({ username: $any($event.target).value })"
-                  placeholder="optional"
-                />
-                <span class="hint">Both fields are optional.</span>
+                <span class="label-text">Authentication</span>
+                <select class="input" (change)="patchDraft({ auth: $any($event.target).value })">
+                  <option value="none" [selected]="draft.auth === 'none'">None</option>
+                  <option value="basic" [selected]="draft.auth === 'basic'">HTTP Basic</option>
+                  <option value="shared-key" [selected]="draft.auth === 'shared-key'">
+                    Shared key (Bearer)
+                  </option>
+                  <option value="token-endpoint" [selected]="draft.auth === 'token-endpoint'">
+                    Token endpoint (browser sign-in)
+                  </option>
+                </select>
+                @if (draft.auth === 'none') {
+                  <span class="hint">
+                    The connection opens a plain socket: no ticket exchange. A server that wants a
+                    credential refuses it at the handshake.
+                  </span>
+                } @else if (draft.auth === 'basic') {
+                  <span class="hint">
+                    The username and password are sent as HTTP Basic to the server's /ticket
+                    endpoint, and answered with a one-time ticket.
+                  </span>
+                } @else if (draft.auth === 'shared-key') {
+                  <span class="hint">
+                    The key is sent whole as the Bearer credential to the server's /ticket endpoint:
+                    a static token, not one minted from an endpoint.
+                  </span>
+                } @else {
+                  <span class="hint">
+                    The browser signs in to a token endpoint — by Kerberos, a certificate or an
+                    existing session, without interaction — and the answer's token goes to the
+                    ticket exchange as a Bearer credential.
+                  </span>
+                }
               </label>
-              <label class="field">
-                <span class="label-text">Password</span>
-                <input
-                  class="input"
-                  type="password"
-                  autocomplete="off"
-                  [value]="draft.key"
-                  (input)="patchDraft({ key: $any($event.target).value })"
-                  placeholder="optional"
-                />
-              </label>
-              <label class="row">
-                <input
-                  type="checkbox"
-                  [checked]="draft.rememberKey"
-                  (change)="patchDraft({ rememberKey: $any($event.target).checked })"
-                />
-                <span>Remember the password in this browser</span>
-              </label>
+              @if (draft.auth === 'basic') {
+                <label class="field">
+                  <span class="label-text">Username</span>
+                  <input
+                    class="input"
+                    autocomplete="off"
+                    [value]="draft.username"
+                    (input)="patchDraft({ username: $any($event.target).value })"
+                    placeholder="optional"
+                  />
+                  <span class="hint">Both fields are optional.</span>
+                </label>
+                <label class="field">
+                  <span class="label-text">Password</span>
+                  <input
+                    class="input"
+                    type="password"
+                    autocomplete="off"
+                    [value]="draft.key"
+                    (input)="patchDraft({ key: $any($event.target).value })"
+                    placeholder="optional"
+                  />
+                </label>
+                <label class="row">
+                  <input
+                    type="checkbox"
+                    [checked]="draft.rememberKey"
+                    (change)="patchDraft({ rememberKey: $any($event.target).checked })"
+                  />
+                  <span>Remember the password in this browser</span>
+                </label>
+              }
+              @if (draft.auth === 'shared-key') {
+                <label class="field">
+                  <span class="label-text">Key</span>
+                  <input
+                    class="input"
+                    type="password"
+                    autocomplete="off"
+                    [value]="draft.key"
+                    (input)="patchDraft({ key: $any($event.target).value })"
+                    placeholder="the server's token"
+                  />
+                </label>
+                <label class="row">
+                  <input
+                    type="checkbox"
+                    [checked]="draft.rememberKey"
+                    (change)="patchDraft({ rememberKey: $any($event.target).checked })"
+                  />
+                  <span>Remember the key in this browser</span>
+                </label>
+              }
+              @if (draft.auth === 'token-endpoint') {
+                <label class="field">
+                  <span class="label-text">Token URL</span>
+                  <input
+                    class="input mono"
+                    [value]="draft.tokenUrl"
+                    (input)="patchDraft({ tokenUrl: $any($event.target).value })"
+                    placeholder="https://sso.example.corp/token"
+                  />
+                  @if (draft.tokenUrl && !validTokenUrl(draft.tokenUrl)) {
+                    <span class="hint danger-text">Must be an http:// or https:// URL.</span>
+                  }
+                </label>
+                <details class="advanced">
+                  <summary>Advanced</summary>
+                  <label class="field">
+                    <span class="label-text">Token JSON path</span>
+                    <input
+                      class="input mono"
+                      [value]="draft.tokenPath"
+                      (input)="patchDraft({ tokenPath: $any($event.target).value })"
+                      placeholder="access_token"
+                    />
+                  </label>
+                  <label class="field">
+                    <span class="label-text">Lifetime JSON path</span>
+                    <input
+                      class="input mono"
+                      [value]="draft.expiresInPath"
+                      (input)="patchDraft({ expiresInPath: $any($event.target).value })"
+                      placeholder="expires_in"
+                    />
+                    <span class="hint">
+                      Seconds. A token whose answer states none is held for its own JWT expiry, then
+                      for the fallback lifetime below.
+                    </span>
+                  </label>
+                  <label class="field">
+                    <span class="label-text">Fallback lifetime (minutes)</span>
+                    <input
+                      class="input"
+                      type="number"
+                      min="1"
+                      [value]="fallbackValue()"
+                      (input)="
+                        patchDraft({ fallbackMinutes: numberOrNull($any($event.target).value) })
+                      "
+                      placeholder="60"
+                    />
+                  </label>
+                </details>
+              }
               @if (trustLink(); as link) {
                 <div class="trust-row">
                   <span class="hint">
@@ -448,7 +572,7 @@ class CapabilityMatrix {
             <button
               type="button"
               class="btn primary"
-              [disabled]="!isValidUrl(draft.url)"
+              [disabled]="!canSave(draft)"
               (click)="save(draft)"
             >
               Save
@@ -643,6 +767,20 @@ class CapabilityMatrix {
       flex: 1;
       margin: 0;
     }
+    .advanced {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: var(--pad-sm) var(--pad-md);
+    }
+    .advanced summary {
+      cursor: pointer;
+      color: var(--text-muted);
+      font-size: 12.5px;
+      user-select: none;
+    }
+    .advanced[open] summary {
+      margin-bottom: var(--pad-sm);
+    }
   `,
 })
 export class ConnectionManager {
@@ -692,9 +830,14 @@ export class ConnectionManager {
       enabled: true,
       order: this.runtimes().length,
       backend: 'standard',
+      auth: 'none',
       username: '',
       key: '',
       rememberKey: false,
+      tokenUrl: '',
+      tokenPath: '',
+      expiresInPath: '',
+      fallbackMinutes: null,
     };
   }
 
@@ -705,14 +848,17 @@ export class ConnectionManager {
 
   editConnection(runtime: ConnectionRuntime): void {
     this.saveConflict.set(false);
-    // The key field shows the key this tab knows (remembered in the shared
-    // document, or kept in this tab's session storage), and the checkbox
-    // reflects where it lives.
+    // The key field shows the secret this tab knows (remembered in the
+    // shared document, or kept in this tab's session storage), and the
+    // checkbox reflects where it lives. A token endpoint has no typed secret
+    // to prefill, and an unset fallback lifetime shows as the empty input.
     const config = runtime.config;
+    const auth = this.connections.effectiveAuth(config);
     this.editing.set({
       ...config,
-      key: this.connections.effectiveCredentials(config)?.key ?? '',
+      key: auth && auth.kind !== 'token-endpoint' ? auth.key : '',
       rememberKey: !!config.key,
+      fallbackMinutes: config.fallbackMinutes || null,
     });
   }
 
@@ -729,6 +875,33 @@ export class ConnectionManager {
 
   isValidUrl(url: string): boolean {
     return isValidConnectionUrl(url);
+  }
+
+  /** A token endpoint has to be an http(s) URL; the danger hint says when it is not. */
+  validTokenUrl(url: string): boolean {
+    return isValidTokenUrl(url);
+  }
+
+  /** Save waits for a valid URL, and for a valid token URL when the auth is that. */
+  canSave(draft: ConnectionDraft): boolean {
+    if (!isValidConnectionUrl(draft.url)) return false;
+    return (
+      draft.backend !== 'acp-demux' ||
+      draft.auth !== 'token-endpoint' ||
+      isValidTokenUrl(draft.tokenUrl)
+    );
+  }
+
+  /** The fallback-lifetime input as a positive number, or null when empty or invalid. */
+  numberOrNull(value: string): number | null {
+    const n = Number(value);
+    return value !== '' && Number.isFinite(n) && n > 0 ? n : null;
+  }
+
+  /** The fallback-lifetime input's value: the number, or empty when unset. */
+  fallbackValue(): string {
+    const minutes = this.editing()?.fallbackMinutes;
+    return minutes === null || minutes === undefined ? '' : String(minutes);
   }
 
   isInsecure(url: string): boolean {
@@ -833,11 +1006,11 @@ export class ConnectionManager {
     this.testing.set(runtime.id);
     try {
       // The same transport path the runtime connects on: a ticketed socket
-      // when the connection has acp-demux credentials, a plain one
+      // when the connection has an acp-demux credential, a plain one
       // otherwise.
       const opener = transportOpener(
         runtime.config.url,
-        this.connections.effectiveCredentials(runtime.config),
+        this.connections.effectiveAuth(runtime.config),
       );
       const { adapter } = await negotiate(opener);
       const caps = adapter.capabilities;
