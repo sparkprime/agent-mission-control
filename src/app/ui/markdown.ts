@@ -31,8 +31,6 @@ import { HighlightService } from './highlight';
  * simply lexes as its provisional form. The host's `innerHTML` is replaced
  * wholesale on every change, so DOM state added after render (an expanded code
  * block, a loaded image) does not survive new text.
- *
- * Why this pipeline: `docs/decisions/markdown-pipeline.md`.
  */
 @Component({
   selector: 'app-markdown',

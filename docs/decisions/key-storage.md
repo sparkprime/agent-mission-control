@@ -11,12 +11,12 @@ Two places can hold it between page loads:
 
 ## Decision
 
-The connections dialog's **remember** checkbox decides, and `ConnectionService.saveConnection` is the one writer. Each authentication section words its own: *remember the password* for the Basic pair (the pair users know), *remember the key* for the shared Bearer key. The same consent either way.
+The connections dialog's **remember** checkbox decides, and `ConnectionService.saveConnection` is the one writer. Each authentication section words its own checkbox (*Remember the password in this browser* for Basic, *Remember the key in this browser* for the shared Bearer key); it is the same consent either way.
 
 - **checked** — the key goes into the shared document (`PersistedConnection.key`): shared across tabs, kept across browser sessions. It is consent given once, for this connection, and revocable by the same checkbox.
-- **unchecked (the default)** — the key goes into this tab's `sessionStorage` only (`session-keys.ts`). A reload of the tab reconnects without asking; a new tab or browser session starts without the key, and its connection fails the ticket exchange until the key is re-entered in the dialog. The server does not mind: a reconnect is a fresh ticket either way.
+- **unchecked (the default)** — the key goes into this tab's `sessionStorage` only (`session-keys.ts`): a reload of the tab reconnects without asking, a new tab asks again.
 
-Either way the key lives in exactly one place: saving with the consent moves it out of the session store, saving without it moves it back, and clearing the field clears both. The Basic username is not a secret and always lives in the shared document; `ConnectionService.effectiveAuth` is where the two stores meet a connect.
+Either way the key lives in exactly one place (`ConnectionService.saveConnection`, `ConnectionService.effectiveAuth`). The Basic username is not a secret and always lives in the shared document.
 
 ## Alternatives considered
 

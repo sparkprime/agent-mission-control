@@ -1,14 +1,19 @@
 /**
  * Two tab-strip signs, owned here because both read the session this tab
- * shows (`docs/decisions/favicon-status.md`):
+ * shows:
  *
  * The favicon is a live status badge, painted whether the tab is visible or
- * not. Three looks, switched by swapping the `link[rel~='icon']` hrefs between
- * generated variants: a green satellite while a turn runs, red when the last
- * turn stopped uncleanly (any stop reason but `end_turn`), the standard amber
- * satellite otherwise — idle, a pending request, or no session open. "Needs
- * you" is the unmarked state: the icon answers "is it busy?", and the next
- * turn clears red by itself, because the running report resets the stop
+ * not: it only informs, and "busy" is a continuous state, so a turn already
+ * running when the tab goes to the background still shows. Three looks,
+ * switched by swapping the `link[rel~='icon']` hrefs between variants that
+ * `scripts/icons/build-icons.mjs` generates from the same source as every
+ * other icon (the palette lives there, not in a canvas badge): a green
+ * satellite while a turn runs, red when the last turn stopped uncleanly (any
+ * stop reason but `end_turn`, all one red: the header pill and transcript
+ * carry the specific reason), the standard amber satellite otherwise — idle, a
+ * pending request, or no session open. "Needs you" is the unmarked state: the
+ * icon answers "is it busy?", and the title prefix tells input from done. The
+ * next turn clears red by itself, because the running report resets the stop
  * reason.
  *
  * The title prefix and the browser notification are hidden-tab attention

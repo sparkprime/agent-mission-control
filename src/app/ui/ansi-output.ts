@@ -18,8 +18,9 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
  * truecolor (`38;2;r;g;b`) forms of both, and a lone `\r` as "overwrite the
  * current line", which is how progress bars end up showing only their final
  * state. `\r\n` is an ordinary line break. Other escape sequences and control
- * characters are dropped. It is not a terminal emulator; see
- * `docs/decisions/terminal-rendering.md`.
+ * characters are dropped. The output is only displayed, never sent input, so
+ * a small SGR parser is enough and a terminal emulator such as xterm.js
+ * (cursor addressing, screen clearing, full-screen programs) is not needed.
  */
 
 export interface AnsiSpan {

@@ -5,7 +5,7 @@ import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
 /**
  * Shared Shiki highlighter, used by `app-markdown` and `app-code-block`.
  * It uses Shiki's JavaScript regex engine rather than the WebAssembly one
- * (`docs/decisions/markdown-pipeline.md`). Themes are GitHub light and dark.
+ * (`docs/decisions/shiki-js-engine.md`). Themes are GitHub light and dark.
  *
  * Highlighting is synchronous, but the highlighter and each language load
  * asynchronously on first use, and only languages listed in `LANG_IMPORTS`

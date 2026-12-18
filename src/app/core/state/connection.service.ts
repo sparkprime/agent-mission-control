@@ -115,8 +115,8 @@ export class ConnectionService implements ConnectionHost {
 
   /**
    * What the connections dialog saves: one write of every config field,
-   * including the routing of the acp-demux key (the dialog's
-   * password). A key saved with the *remember the password* consent goes
+   * including the routing of the acp-demux key (the Basic password or the
+   * shared key). A key saved with its section's *remember* consent goes
    * into the shared document; one saved without it goes into this tab's
    * `sessionStorage` only. Either way the key lives in exactly one
    * place, and clearing the field clears both —

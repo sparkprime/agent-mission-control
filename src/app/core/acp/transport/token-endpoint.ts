@@ -33,7 +33,7 @@ export interface TokenEndpointConfig {
   tokenPath: string;
   /** The JSON path of the token's lifetime in seconds; '' is OAuth's `expires_in`. */
   expiresInPath: string;
-  /** Minutes to hold a token that states no lifetime anywhere; 0 is the default. */
+  /** Minutes to hold a token that states no lifetime anywhere; 0 holds it for `DEFAULT_FALLBACK_MINUTES`. */
   fallbackMinutes: number;
 }
 

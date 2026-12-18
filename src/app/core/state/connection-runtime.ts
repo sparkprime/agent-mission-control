@@ -59,7 +59,12 @@ export interface ConnectionHost {
  *   their failures (the row keeps its spinner, the open session stays
  *   `disconnected`) until one succeeds, the retries run out, or a failure a
  *   retry cannot fix ends the cycle at once: the agent demands
- *   authentication, or the ticket exchange is refused.
+ *   authentication, or the ticket exchange is refused. Per-attempt statuses
+ *   would flash the row through an outage, and each flip says only "it
+ *   failed", which the user can act on no differently from "it is retrying".
+ *   Only the user can change credentials, key or origin, so both of those
+ *   end the cycle: a new attempt would present the same ones to the same
+ *   server.
  * - `error`: a connect attempt outside a cycle failed (`errorText` says why),
  *   the agent cannot list sessions, a cycle's retries ran out, or the ticket
  *   exchange was refused — wrong credentials or a refused origin, neither of
@@ -160,9 +165,8 @@ const MAX_LIST_PAGES = 100;
  * A session's activity is owned here too, not by the view showing it: the
  * last reported or inferred state per session, so the rail can mark a session
  * that keeps working while no view shows it, and a reopened model can start
- * from the truth instead of a default. See {@link SessionActivity} and
- * `docs/decisions/runtime-owned-activity.md`; what is inferred for v1 is
- * `docs/decisions/v1-session-state.md`.
+ * from the truth instead of a default. See {@link SessionActivity}; what is
+ * inferred for v1 is `docs/decisions/v1-session-state.md`.
  */
 export class ConnectionRuntime {
   readonly id: string;

@@ -6,7 +6,7 @@
  *   (standard or acp-demux), and the acp-demux authentication: the type
  *   (none, HTTP Basic, shared key, or token endpoint), the typed secrets —
  *   the Basic password, the shared Bearer key — in this shared document
- *   only behind the *remember the password* consent
+ *   only behind the *remember* consent of its section
  *   (docs/decisions/key-storage.md), in this tab's sessionStorage otherwise
  *   (session-keys.ts) — and the token endpoint's URL and reading fields,
  *   none of which is a secret. The token the endpoint mints is a secret and
@@ -100,7 +100,7 @@ export interface PersistedConnection {
   username: string;
   /**
    * The typed secret — the Basic password, or the shared key presented as
-   * Bearer — when the *remember the password* consent put it here. One
+   * Bearer — when the *remember* consent of its section put it here. One
    * typed without the consent lives in this tab's `sessionStorage` only
    * (`session-keys.ts`); either way `ConnectionService.effectiveAuth`
    * is where the two stores meet.
@@ -112,7 +112,7 @@ export interface PersistedConnection {
   tokenPath: string;
   /** The JSON path of the token's lifetime in seconds; '' is OAuth's `expires_in`. */
   expiresInPath: string;
-  /** Minutes to hold a token that states no lifetime anywhere; 0 is the default. */
+  /** Minutes to hold a token that states no lifetime anywhere; 0 holds it for 60 (the transport's default). */
   fallbackMinutes: number;
 }
 

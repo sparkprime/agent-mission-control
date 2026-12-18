@@ -39,8 +39,8 @@ interface TestResult {
 
 /**
  * What the connections dialog edits: one connection config, plus where the
- * acp-demux key of that config lives. A key saved with the *remember the
- * key* consent goes into the shared document; without it, this tab keeps the
+ * acp-demux key of that config lives. A key saved with its section's
+ * *remember* consent goes into the shared document; without it, this tab keeps the
  * key in its session storage and a new tab starts without it
  * (`docs/decisions/key-storage.md`).
  */

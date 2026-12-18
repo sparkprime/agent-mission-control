@@ -10,7 +10,7 @@ model/       the normalised, version-independent vocabulary
 
 Dependencies run `protocol → transport` and `protocol → model`; `transport` and `model` do not depend on each other. The way in is `negotiate` in `protocol/negotiate.ts`, which returns an `AgentAdapter` (`protocol/agent.ts`). From then on the caller sees the adapter, its `SessionApi`, and model types, and never a raw message or the negotiated version. When a socket closes the adapter is finished; reconnecting means negotiating again.
 
-ACP is the only protocol the app speaks and there is no neutral layer below the model: see `docs/decisions/acp-only.md`.
+ACP is the only protocol the app speaks, and there is no protocol-neutral layer below the model. ACP's own vocabulary (sessions, content blocks, tool calls, plans, permission requests, extensible unions, `_`-prefixed extension methods, `_meta`) is open enough to describe agents that do not edit code, and a neutral layer would only have to track ACP while hiding parts of it.
 
 ## What the app needs from an agent
 

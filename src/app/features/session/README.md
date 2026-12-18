@@ -10,7 +10,7 @@ plan-panel/  the agent's plan, just above the composer
 composer/    the input, attachments, send / stop, and the config bar
 ```
 
-`NewSessionPage` is the transient `/c/:connectionId/d/:cwd/new` route: it creates a session and redirects to its route. `attention.ts`, tracked from `SessionPage`, owns the tab-strip signs: the favicon, a live status badge (green satellite while a turn runs, red when the last one stopped uncleanly, standard otherwise — see `docs/decisions/favicon-status.md`), and the hidden-tab attention flag, which it exposes so `features/shell/title.ts` can prefix the document title and a browser notification can carry it.
+`NewSessionPage` is the transient `/c/:connectionId/d/:cwd/new` route: it creates a session and redirects to its route. `attention.ts`, tracked from `SessionPage`, owns the tab-strip signs: the favicon, a live status badge (green satellite while a turn runs, red when the last one stopped uncleanly, standard otherwise), and the hidden-tab attention flag, which it exposes so `features/shell/title.ts` can prefix the document title and a browser notification can carry it.
 
 Everything here reads one `SessionStore.current` (the session this tab shows) and calls back into the store; no component here owns session state. Which route opens what is `app.routes.ts`; the session's address — connection, working directory, session id — is the route, and `core/state/session.store.ts` opens it.
 

@@ -1,6 +1,8 @@
 # fake-agent
 
-An ACP agent that runs inside the Playwright worker and speaks real WebSocket to the app. Tests control it with plain method calls on `FakeAgentServer` (`agent` in the fixtures).
+An ACP agent that runs in-process inside the Playwright worker, on a real WebSocket server on port 0; the app connects to `ws://127.0.0.1:<port>/<profile>` and the URL path picks the profile. Tests control it with plain method calls on `FakeAgentServer` (`agent` in the fixtures).
+
+The socket is real because the socket lifecycle is where a class of app behaviour lives: dropped sockets, reconnect backoff, and the second socket `core/acp/protocol/negotiate.ts` opens when an agent answers a v2 `initialize` with version 1. Each needs a socket to drop, a backoff to wait out or a second socket to open, which a transport pair joined in memory inside the page cannot offer.
 
 ```
 server.ts       http + ws upgrade on port 0; the URL path picks the profile; the control API
@@ -9,7 +11,7 @@ wire.ts         per socket: raw-frame log, fault and cap application, in-flight 
 brain/          the protocol behaviour itself; see its README
 ```
 
-The split is deliberate: `brain/` knows ACP and nothing about sockets, tests or faults; the wire and server know sockets and faults and nothing about ACP beyond JSON-RPC framing, `initialize` and `session/prompt`. The brain talks to the app through the app's own `RpcPeer` over a `Wire`, which is the one thing it shares with the app. Every frame is therefore also parsed independently with `JSON.parse` and logged as the wire saw it, so a framing or id-correlation bug in `RpcPeer` shows in the log. It is mitigated, not excluded: `RpcPeer` is not independently checked.
+The split is deliberate: `brain/` knows ACP and nothing about sockets, tests or faults; the wire and server know sockets and faults and nothing about ACP beyond JSON-RPC framing, `initialize` and `session/prompt`. The brain talks to the app through the app's own `RpcPeer` over a `Wire`, which is the one thing it shares with the app, so a framing or id-correlation bug in `RpcPeer` could be mirrored on both sides and cancel out. Every frame is therefore also parsed independently with `JSON.parse` and logged as the wire saw it, where such a bug shows. It is mitigated, not excluded: `RpcPeer` is not independently checked.
 
 ## Profiles
 

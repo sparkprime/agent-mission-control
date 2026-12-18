@@ -1,6 +1,6 @@
 # e2e
 
-The automated test suite: Playwright drives a real Chromium against the built app, and the app talks to a fake agent over a real WebSocket. The root README states the strategy; this level describes how a run is wired.
+The automated test suite: Playwright drives a real Chromium against the built app, and the app talks to a fake agent over a real WebSocket. The root README states the strategy; this level describes how a run is wired. Why the suite is end to end only, and what it cannot catch, is in [docs/decisions/e2e-instead-of-unit-tests.md](../docs/decisions/e2e-instead-of-unit-tests.md).
 
 ```
 Playwright worker (Node)

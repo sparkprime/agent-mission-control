@@ -1,20 +1,24 @@
-# Normalise both ACP versions to a v2-shaped model, at the edge
+# The internal model follows draft v2; v1 is upgraded at the edge
 
 ## Context
 
-Agents in the wild speak ACP v1. ACP v2 is a draft ("Preview") that changes the wire format in ways that matter to a UI: messages and plans have ids, `tool_call_update` is an upsert, a replay ends with an explicit `replay_complete`, a `state_update` reports whether the agent is running, idle or waiting, and patches have defined omitted/`null`/value semantics. v1 has none of these, so a v1 client has to guess where messages begin and end, cannot tell that a session is busy, and has to treat some updates as whole replacements.
-
-The UI needs to render both, and to keep working when v2 changes before it settles.
+Agents in the wild speak ACP v1, while ACP v2 is a draft ("Preview") that may still change. v2 carries what a UI needs and v1 lacks: message and plan ids, an explicit end of replay, and a reported activity state. A model has to be shaped after one of them, and the other is translated to it.
 
 ## Decision
 
-Define one internal model shaped like v2 (`core/acp/model/types.ts`): entities upserted by type and id, patch semantics throughout, an explicit replay boundary, an activity state. Both adapters produce it. The v2 adapter is close to the identity function. The v1 adapter does the real work and reconstructs what v1 left out: it synthesises message ids, a plan id, the replay boundary and the activity state, and folds v1's separate `modes` into config options. Everything above `core/acp` sees only the model and never learns which version was negotiated.
+The model (`core/acp/model/types.ts`) follows v2, the less common and still-moving protocol, and `protocol/v1.ts` upgrades v1 to it: it synthesises message ids, the plan id, the replay boundary and `activity` events, and folds `modes` into config options. The model is not built on stable v1 with v2 mapped down to it.
 
-v2's wire details are confined to `protocol/v2.ts` and the negotiation step, so a change in the draft is a change to one adapter.
+Nothing in `core/state` branches on the negotiated version. The only read of `adapter.version` there is the `ConnectionRuntime.version` signal, which no logic depends on. Where v1 cannot supply what v2 reports, the state layer infers it from live updates; `docs/decisions/v1-session-state.md` lists those guesses.
+
+## Cost
+
+- v1 carries the cost of the upgrade. Synthesised ids and activity are guesses, and a v1 session already running when the client attaches is not known to be busy until live updates show it.
+- The model is not purely v2. `FileChange` holds both v1's before/after text and v2's structured operations, and `ConfigOption.viaMode` marks an option folded in from v1 `modes`, because the two protocols differ in ways that cannot be hidden.
+- The model follows a draft. A change to v2 can change the model, not only `protocol/v2.ts`.
 
 ## Alternatives considered
 
-- **Model v1 and map v2 down to it.** Simpler adapters on the v1 side, but v2's ids, upserts and activity state would be thrown away to match v1's lossy shapes. The UI would be stuck with v1's weaknesses even against agents that fix them.
-- **One model, with version checks in the UI.** Cheap to start, then every component and reducer needs to know about both protocols, and each new difference leaks upward. This is what a single normalisation point is meant to prevent.
-- **Support v1 only until v2 is stable.** Avoids the draft's churn, but v1 cannot show a session that is already running when the tab attaches, and the design would have been shaped around v1's gaps.
+- **Model v1 and map v2 down to it.** The v1 adapter stays simple, but v2's ids, upserts and reported activity are discarded to fit v1's shapes. The UI inherits v1's gaps even against agents that fill them.
+- **One model, with version checks in the UI.** Cheap to start, but every component and reducer must know both protocols, and each new difference leaks upward. A single upgrade point prevents this.
+- **Support v1 only until v2 is stable.** The design would be shaped around v1's gaps, and moving to v2 later would mean reworking the model and everything above it.
 - **Support v2 only.** Not workable while the agents people run speak v1.

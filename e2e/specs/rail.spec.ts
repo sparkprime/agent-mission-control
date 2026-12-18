@@ -47,10 +47,9 @@ test.describe('rail and projects', () => {
     await dialog.create.click();
     const session = new SessionPage(page);
     await session.composer.textarea.waitFor({ state: 'visible' });
-    // The session must outlive leaving it, so give it a turn. Navigating
-    // away releases it: the app deletes the empty session and closes… no —
-    // the app closes the session's socket only with the page; the release
-    // deletes the empty session. The socket closes on navigation.
+    // An empty, unprompted session is deleted on release, and the project
+    // would vanish with it, so give the session a turn. The page.goto below
+    // is a full load, which closes the app's socket.
     allow.socketClose();
     await session.composer.send_('seed me');
     await session.permission.option('Allow once').click();
