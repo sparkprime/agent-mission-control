@@ -87,7 +87,6 @@ type RailRow = Project['roots'][number];
               class="session-row"
               role="treeitem"
               [class.active]="activeSessionId() === root.session.sessionId"
-              [class.has-children]="root.children.length > 0"
               [attr.aria-selected]="activeSessionId() === root.session.sessionId"
               [attr.aria-current]="activeSessionId() === root.session.sessionId ? 'page' : null"
               [attr.aria-expanded]="root.children.length > 0 ? childrenExpanded(root) : null"
@@ -228,12 +227,13 @@ type RailRow = Project['roots'][number];
       width: 22px;
       height: 22px;
     }
-    /* The subagent chevron pins to the row's left edge, inside the extra
-     * padding only rows with children carry, so childless rows are unchanged. */
+    /* The subagent chevron hangs in the row's left gutter, beside the row
+     * rather than inside it, so every session title aligns on one column
+     * whether or not it has children. */
     .children-toggle {
       position: absolute;
       top: 50%;
-      left: 2px;
+      left: -20px;
       transform: translateY(-50%);
       width: 18px;
       height: 18px;
@@ -247,9 +247,6 @@ type RailRow = Project['roots'][number];
       border-radius: var(--radius-sm);
       color: var(--text-muted);
       text-decoration: none;
-    }
-    .session-row.has-children {
-      padding-left: 24px;
     }
     .session-row.active {
       background: var(--bg-inset);
