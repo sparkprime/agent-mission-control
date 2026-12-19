@@ -15,8 +15,8 @@
     "e2e:headed": "npm run build && playwright test -c e2e/playwright.config.ts --headed",
     "e2e:debug": "npm run build && playwright test -c e2e/playwright.config.ts --debug",
     "lint": "ng lint",
-    "format": "prettier --write \"src/**/*.{ts,scss,html}\" \"e2e/**/*.{ts,mjs}\"",
-    "format:check": "prettier --check \"src/**/*.{ts,scss,html}\" \"e2e/**/*.{ts,mjs}\""
+    "format": "prettier --write \"src/**/*.{ts,scss,html}\" \"e2e/**/*.{ts,mjs}\" \"**/*.md\"",
+    "format:check": "prettier --check \"src/**/*.{ts,scss,html}\" \"e2e/**/*.{ts,mjs}\" \"**/*.md\""
   },
   "private": true,
   "packageManager": "npm@11.16.0",

@@ -35,7 +35,7 @@ The mechanism is in `session.model.ts` (`reconcileActivity`,
 `core/acp/protocol/v1.ts`.
 
 Any live update to a marked entity clears the mark: the agent is speaking
-about the call again, so the belief is back. A `state_update` that *lists*
+about the call again, so the belief is back. A `state_update` that _lists_
 background work re-confirms what it names the same way.
 
 The work strip (`features/session/work-strip/`) lists only confirmed-running

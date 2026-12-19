@@ -2,15 +2,15 @@
 
 The two SVGs in `public/` are the hand-edited sources. Everything else is generated from them.
 
-| File | Role |
-|---|---|
-| `public/favicon.svg` | Source. Heavier strokes, for tab sizes (16-32px). Also used as the SVG tab icon. |
-| `public/favicon-large.svg` | Source. Lighter strokes, for 64px and up. |
-| `public/favicon.ico` | Generated from `favicon.svg` at 16, 32 and 48px (fallback for older browsers). |
-| `public/favicon-busy.svg` / `.ico` | Generated from `favicon.svg`, the satellite motif recoloured green: a turn is running. |
-| `public/favicon-error.svg` / `.ico` | Generated from `favicon.svg`, the satellite motif recoloured red: the last turn stopped uncleanly. |
-| `public/icon-128.png` | Generated from `favicon-large.svg`. |
-| `public/apple-touch-icon.png` | Generated from `favicon-large.svg` at 180px, with the rounded tile and border removed because iOS applies its own mask. |
+| File                                | Role                                                                                                                    |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `public/favicon.svg`                | Source. Heavier strokes, for tab sizes (16-32px). Also used as the SVG tab icon.                                        |
+| `public/favicon-large.svg`          | Source. Lighter strokes, for 64px and up.                                                                               |
+| `public/favicon.ico`                | Generated from `favicon.svg` at 16, 32 and 48px (fallback for older browsers).                                          |
+| `public/favicon-busy.svg` / `.ico`  | Generated from `favicon.svg`, the satellite motif recoloured green: a turn is running.                                  |
+| `public/favicon-error.svg` / `.ico` | Generated from `favicon.svg`, the satellite motif recoloured red: the last turn stopped uncleanly.                      |
+| `public/icon-128.png`               | Generated from `favicon-large.svg`.                                                                                     |
+| `public/apple-touch-icon.png`       | Generated from `favicon-large.svg` at 180px, with the rounded tile and border removed because iOS applies its own mask. |
 
 ## Regenerating
 

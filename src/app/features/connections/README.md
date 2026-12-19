@@ -23,7 +23,7 @@ There is no login flow. If connecting fails with an authentication error from an
 The dialog's Backend select decides how the URL is reached:
 
 - **Simple WebSocket** — the default: a plain socket, no subprotocol. Covers every `websocketd`-style backend; the dialog's websocketd recipes show only for it.
-- **Ticketed WebSocket** — a server that can demand a credential at a ticket endpoint and takes the resulting one-time ticket as a WebSocket subprotocol. It reveals the Authentication select and the *open the server's page* link. Tickets are not standard ACP, so the type is explicit rather than guessed: against a standard backend the ticketed handshake fails. The names of the exchange are settings, not assumptions about a product (`docs/decisions/ticket-exchange.md`); a new connection starts with [acp-demux](https://github.com/sparkprime/acp-demux)'s.
+- **Ticketed WebSocket** — a server that can demand a credential at a ticket endpoint and takes the resulting one-time ticket as a WebSocket subprotocol. It reveals the Authentication select and the _open the server's page_ link. Tickets are not standard ACP, so the type is explicit rather than guessed: against a standard backend the ticketed handshake fails. The names of the exchange are settings, not assumptions about a product (`docs/decisions/ticket-exchange.md`); a new connection starts with [acp-demux](https://github.com/sparkprime/acp-demux)'s.
 
 ### Ticket authentication
 
@@ -42,7 +42,7 @@ The failures of the exchange state their meanings in the error text — unreacha
 
 The password and key fields have an eye button that shows their text; every opening of the dialog, and every change of authentication, starts them hidden.
 
-A typed secret — the Basic password, the shared key — is gated by its section's *remember* checkbox: the consent that stores it in the shared document; without it, it lives in this tab's session storage and a new tab asks for it again (`docs/decisions/key-storage.md`). A minted token is a secret too, and is never stored at all: the endpoint re-mints it silently, so there is nothing to remember (`core/acp/transport/token-endpoint.ts`).
+A typed secret — the Basic password, the shared key — is gated by its section's _remember_ checkbox: the consent that stores it in the shared document; without it, it lives in this tab's session storage and a new tab asks for it again (`docs/decisions/key-storage.md`). A minted token is a secret too, and is never stored at all: the endpoint re-mints it silently, so there is nothing to remember (`core/acp/transport/token-endpoint.ts`).
 
 For `wss://` URLs the dialog links to the server's own page, and the rail's error pane offers the same link when an exchange failed the way an untrusted certificate fails. Nothing detects a self-signed certificate — a failed `fetch` to a `wss://` server is indistinguishable from an unreachable one — so the link, which opens the page a certificate has to be accepted on, is a remedy to try, not a diagnosis.
 

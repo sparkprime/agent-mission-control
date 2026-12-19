@@ -2,7 +2,7 @@
 
 ## Context
 
-ACP resumes a session by session id *and* working directory: no method
+ACP resumes a session by session id _and_ working directory: no method
 resolves an id alone, and a session's `cwd` is learnable only from
 `session/list`. What addresses a session, then, is the pair — so the URL of
 a session, which must carry everything needed to restore the screen, is the
@@ -25,7 +25,7 @@ form survives a reload or a new tab intact.
   session the agent no longer knows shows the open-error pane.
 - One session has one URL. Links are built from `session/list` rows, which
   carry each session's own `cwd` — a subagent child nested under a project
-  links with the directory *it* runs in, not the project's.
+  links with the directory _it_ runs in, not the project's.
 
 The price is inherent to the design: the working directory — a local
 filesystem path — appears in browser history, bookmarks and any link a user

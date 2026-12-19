@@ -28,7 +28,7 @@ secrets, so they live in the shared document like the connection URL.
   answered, so an endpoint that wants one fails as a refusal or a malformed
   answer, and the connect states that. There is no prompting and no popup.
 - **The minted token lives in the tab's memory only.** It is a secret, and
-  unlike the typed key it has no *remember* consent: it is never stored in
+  unlike the typed key it has no _remember_ consent: it is never stored in
   either persisted document. The endpoint re-mints silently, so losing it — a
   reload, a new tab — costs one request, and there is nothing worth keeping.
 - **Minted on demand, at connect.** Nothing refreshes it on a timer; the
@@ -41,14 +41,14 @@ way it validates anything else.
 ## Alternatives considered
 
 - **Browser credentials on the ticket exchange itself.** `credentials:
-  'include'` straight at the server's own endpoint, no token, where the
+'include'` straight at the server's own endpoint, no token, where the
   server does Negotiate: the smaller surface, but it needs the server (or a
   proxy in front of it) to speak the corporate sign-in, and it has no
   answer for a token the server wants presented as a header elsewhere. The
   token endpoint covers the deployment that has a minter.
 - **Storing the minted token.** It would survive a reload without a request,
   but it is a secret in a shared document — the exact thing the
-  *remember the password* consent exists to gate — and it saves only a
+  _remember the password_ consent exists to gate — and it saves only a
   silent request the browser makes anyway.
 - **Refreshing on a timer.** A timer would mint tokens nobody needs and
   race the sockets that do; the mint is demand-driven, at connect, which is

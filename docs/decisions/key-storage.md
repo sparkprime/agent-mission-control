@@ -6,12 +6,12 @@ A server with a ticket exchange (`docs/decisions/ticket-exchange.md`; [acp-demux
 
 Two places can hold it between page loads:
 
-- the shared document (`localStorage`): readable by every tab of the origin and every script on the page, so a stored key is exposed to any XSS in the app — the same exposure the connection URLs already have, but a key is the one field that exists *only* to be a secret;
+- the shared document (`localStorage`): readable by every tab of the origin and every script on the page, so a stored key is exposed to any XSS in the app — the same exposure the connection URLs already have, but a key is the one field that exists _only_ to be a secret;
 - `sessionStorage`: per tab and per origin, survives a reload of the tab, gone with a new tab or browser session.
 
 ## Decision
 
-The connections dialog's **remember** checkbox decides, and `ConnectionService.saveConnection` is the one writer. Each authentication section words its own checkbox (*Remember the password in this browser* for Basic, *Remember the key in this browser* for the shared Bearer key); it is the same consent either way.
+The connections dialog's **remember** checkbox decides, and `ConnectionService.saveConnection` is the one writer. Each authentication section words its own checkbox (_Remember the password in this browser_ for Basic, _Remember the key in this browser_ for the shared Bearer key); it is the same consent either way.
 
 - **checked** — the key goes into the shared document (`PersistedConnection.key`): shared across tabs, kept across browser sessions. It is consent given once, for this connection, and revocable by the same checkbox.
 - **unchecked (the default)** — the key goes into this tab's `sessionStorage` only (`session-keys.ts`): a reload of the tab reconnects without asking, a new tab asks again.
