@@ -38,6 +38,8 @@ export interface ConnectionHost {
   setRailConnectionExpanded(connectionId: string, expanded: boolean): void;
   isProjectExpanded(connectionId: string, cwd: string): boolean;
   setProjectExpanded(connectionId: string, cwd: string, expanded: boolean): void;
+  isSubagentGroupExpanded(connectionId: string, parentSessionId: string): boolean;
+  setSubagentGroupExpanded(connectionId: string, parentSessionId: string, expanded: boolean): void;
   /** Writes the config; false when the connection was removed elsewhere. */
   updateConnection(config: PersistedConnection): boolean;
   /** The ticket credential a connect presents; null for a plain socket. */
@@ -998,6 +1000,15 @@ export class ConnectionRuntime {
 
   setProjectExpanded(cwd: string, expanded: boolean): void {
     this.service.setProjectExpanded(this.id, cwd, expanded);
+  }
+
+  /** Whether a parent session's subagent children are expanded in this tab. */
+  isSubagentGroupExpanded(parentSessionId: string): boolean {
+    return this.service.isSubagentGroupExpanded(this.id, parentSessionId);
+  }
+
+  setSubagentGroupExpanded(parentSessionId: string, expanded: boolean): void {
+    this.service.setSubagentGroupExpanded(this.id, parentSessionId, expanded);
   }
 
   /** Keep a session created or opened in this tab listed, whatever the agent lists. */

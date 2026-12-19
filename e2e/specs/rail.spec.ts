@@ -131,6 +131,9 @@ test.describe('rail and projects', () => {
     await page.goto('/');
     const rail = new Rail(page);
     const conn = rail.connection('fake-v2');
+    // Auto-connect's own listing runs at the load; wait it out so the mark
+    // counts only the expand's refresh.
+    await settled(page, agent);
     const mark = agent.log.mark();
     await conn.expand();
     await settled(page, agent);

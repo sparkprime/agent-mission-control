@@ -31,11 +31,19 @@ for (const profile of ['v2', 'v1'] as const) {
       const rail = new Rail(page);
       const project = rail.connection(`fake-${profile}`).project('agent-mission-control');
 
-      // The delegation turn announces the child while the parent works.
+      // The delegation turn announces the child while the parent works. The
+      // group is collapsed until expanded: the parent row gains the chevron.
       await session.composer.send_('use a subagent to scout the failing test');
-      await expect(project.childRow('Scout the failing test')).toBeVisible();
+      const toggle = project.childrenToggle('Fix auth bug');
+      await expect(toggle).toBeVisible();
+      await expect(toggle).toHaveAttribute('aria-label', 'Expand subagents');
+      await expect(project.sessionRow('Fix auth bug')).toHaveAttribute('aria-expanded', 'false');
+      await expect(project.childRow('Scout the failing test')).toBeHidden();
+      await project.expandChildren('Fix auth bug');
+      await expect(project.sessionRow('Fix auth bug')).toHaveAttribute('aria-expanded', 'true');
       // Nested, never a root row: `session/list` does not return children, so
       // the row exists only through the association.
+      await expect(project.childRow('Scout the failing test')).toBeVisible();
       await expect(project.rootRows.filter({ hasText: 'Scout the failing test' })).toHaveCount(0);
       await expect(project.childRow('Scout the failing test').locator('.spinner')).toBeVisible();
 
@@ -80,6 +88,7 @@ for (const profile of ['v2', 'v1'] as const) {
       const session = new SessionPage(page);
       const project = new Rail(page).connection(`fake-${profile}`).project('agent-mission-control');
       await session.composer.send_('use a subagent to scout the failing test');
+      await project.expandChildren('Fix auth bug');
       await expect(project.childRow('Scout the failing test')).toBeVisible();
       await project.childRow('Scout the failing test').hover();
       await project.sessionActions('Scout the failing test').click();
@@ -100,6 +109,7 @@ for (const profile of ['v2', 'v1'] as const) {
       const project = rail.connection(`fake-${profile}`).project('agent-mission-control');
 
       await session.composer.send_('use a subagent to scout the failing test');
+      await project.expandChildren('Fix auth bug');
       const childRow = project.childRow('Scout the failing test');
       await expect(childRow).toBeVisible();
       const childHref = await childRow.getAttribute('href');
@@ -149,13 +159,15 @@ for (const profile of ['v2', 'v1'] as const) {
       const project = rail.connection(`fake-${profile}`).project('agent-mission-control');
 
       await session.composer.send_('use a subagent to scout the failing test');
+      await project.expandChildren('Fix auth bug');
       await expect(project.childRow('Scout the failing test')).toBeVisible();
 
       // The reload closes the app's socket before the new page reconnects.
       allow.socketClose();
       await page.reload();
       // The parent is the open session, so the reload re-opens it: its replay
-      // re-derives the recorded announcements without any live traffic.
+      // re-derives the recorded announcements without any live traffic, and
+      // the tab's expansion of the group outlives the reload with it.
       await expect(project.childRow('Scout the failing test')).toBeVisible();
       await expect(project.rootRows.filter({ hasText: 'Scout the failing test' })).toHaveCount(0);
 
@@ -181,6 +193,7 @@ for (const profile of ['v2', 'v1'] as const) {
       const project = rail.connection(`fake-${profile}`).project('agent-mission-control');
 
       await session.composer.send_('use a subagent to scout the failing test');
+      await project.expandChildren('Fix auth bug');
       await expect(project.childRow('Scout the failing test')).toBeVisible();
 
       // The child becomes the open session…
@@ -227,6 +240,124 @@ for (const profile of ['v2', 'v1'] as const) {
       expect(opens.length).toBe(0);
       await settled(page, agent);
     });
+
+    test('a collapsed group folds its running child onto the parent row', async ({
+      page,
+      agent,
+    }) => {
+      await seed(page, agent, { connections: [{ profile }] });
+      await page.goto('/');
+      await openSeededSession(page, agent, { profile });
+      const session = new SessionPage(page);
+      const project = new Rail(page).connection(`fake-${profile}`).project('agent-mission-control');
+
+      // A background subagent: the parent's turn ends, the child keeps running.
+      await session.composer.send_('use a background subagent to scout the failing test');
+      await expect(session.activityPill).toHaveText(/Ended/);
+
+      // The group is collapsed, so the child's activity surfaces on the
+      // parent's row — the only place a hidden child's work is visible.
+      const parentRow = project.sessionRow('Fix auth bug');
+      await expect(parentRow.locator('.spinner')).toBeVisible();
+      await project.expandChildren('Fix auth bug');
+      const childRow = project.childRow('Scout the failing test');
+      await expect(childRow.locator('.spinner')).toBeVisible();
+      await expect(parentRow.locator('.spinner')).toBeHidden();
+
+      // Collapsing folds the running child back onto the parent row.
+      await project.childrenToggle('Fix auth bug').click();
+      await expect(childRow).toBeHidden();
+      await expect(parentRow.locator('.spinner')).toBeVisible();
+
+      // The run ends through the child's view, and the fold clears from the
+      // parent row, collapsed as it is.
+      await project.expandChildren('Fix auth bug');
+      await childRow.click();
+      await expect(session.composer.stop).toBeEnabled();
+      await session.composer.stop.click();
+      await project.childrenToggle('Fix auth bug').click();
+      await expect(parentRow.locator('.spinner')).toBeHidden();
+      await settled(page, agent);
+    });
+
+    test('a collapsed group folds a child waiting on input onto the parent row', async ({
+      page,
+      agent,
+    }) => {
+      await seed(page, agent, { connections: [{ profile }] });
+      await page.goto('/');
+      await openSeededSession(page, agent, { profile });
+      const session = new SessionPage(page);
+      const project = new Rail(page).connection(`fake-${profile}`).project('agent-mission-control');
+
+      // The background child's work comes to wait on a request, the wire
+      // state of a subagent the user must answer through its parent.
+      await session.composer.send_('use a background subagent to scout the failing test');
+      await expect(session.activityPill).toHaveText(/Ended/);
+      await project.expandChildren('Fix auth bug');
+      const childRow = project.childRow('Scout the failing test');
+      const childId = (await childRow.getAttribute('href'))?.match(/\/s\/([^/?]+)/)?.[1] ?? '';
+      agent.childRequiresInput(childId);
+      const parentRow = project.sessionRow('Fix auth bug');
+      await expect(childRow.locator('.attention')).toBeVisible();
+      await expect(parentRow.locator('.attention')).toHaveCount(0);
+
+      // Collapsed, the child's request surfaces on the parent's row.
+      await project.childrenToggle('Fix auth bug').click();
+      await expect(childRow).toBeHidden();
+      await expect(parentRow.locator('.attention')).toBeVisible();
+
+      // The run ends through the child's view, and the dot leaves with it.
+      await project.expandChildren('Fix auth bug');
+      await childRow.click();
+      await expect(session.composer.stop).toBeEnabled();
+      await session.composer.stop.click();
+      await project.childrenToggle('Fix auth bug').click();
+      await expect(parentRow.locator('.attention')).toHaveCount(0);
+      await settled(page, agent);
+    });
+
+    test('opening a child from its card reveals the group once, and collapsing sticks', async ({
+      page,
+      agent,
+    }) => {
+      await seed(page, agent, { connections: [{ profile }] });
+      await page.goto('/');
+      await openSeededSession(page, agent, { profile });
+      const session = new SessionPage(page);
+      const project = new Rail(page).connection(`fake-${profile}`).project('agent-mission-control');
+
+      // The group is collapsed, so the child is opened from the parent's
+      // transcript, not the rail.
+      await session.composer.send_('use a subagent to scout the failing test');
+      const card = page
+        .locator('app-subagent-entity')
+        .filter({ hasText: 'Scout the failing test' });
+      await expect(card).toBeVisible();
+      await expect(project.childRow('Scout the failing test')).toBeHidden();
+      await card.getByRole('link', { name: 'Open subagent session' }).click();
+      await expect(session.crumb('Scout the failing test')).toBeVisible();
+
+      // The rail revealed the arrival: the group expanded once.
+      await expect(project.childRow('Scout the failing test')).toBeVisible();
+      await expect(project.childrenToggle('Fix auth bug')).toHaveAttribute(
+        'aria-label',
+        'Collapse subagents',
+      );
+
+      // The reveal pins nothing: collapsing sticks for the open child's own group.
+      await project.childrenToggle('Fix auth bug').click();
+      await expect(project.childRow('Scout the failing test')).toBeHidden();
+      await expect(project.sessionRow('Fix auth bug')).toHaveAttribute('aria-expanded', 'false');
+
+      // The child is still the open session, undisturbed by the collapse.
+      await expect(session.crumb('Scout the failing test')).toBeVisible();
+      await expect(session.composer.stop).toBeEnabled();
+
+      // End the child's run so the turn settles inside the suite's deadline.
+      await session.composer.stop.click();
+      await settled(page, agent);
+    });
   });
 }
 
@@ -244,6 +375,7 @@ for (const profile of ['v1', 'v2'] as const) {
       // child through the agent's own envelope; the child is a normal listed
       // session to its agent.
       await session.composer.send_('delegate the test scouting to another session');
+      await project.expandChildren('Fix auth bug');
       await expect(project.childRow('Scout the failing test')).toBeVisible();
       await expect(project.rootRows.filter({ hasText: 'Scout the failing test' })).toHaveCount(0);
 
@@ -279,6 +411,7 @@ for (const profile of ['v1', 'v2'] as const) {
       await session.composer.send_('delegate the test scouting to another session');
       const rail = new Rail(page);
       const project = rail.connection(`fake-${profile}`).project('agent-mission-control');
+      await project.expandChildren('Fix auth bug');
       await expect(project.childRow('Scout the failing test')).toBeVisible();
 
       // The envelope notifications are live-only; the replay carries only the
@@ -303,6 +436,7 @@ for (const profile of ['v1', 'v2'] as const) {
       const project = rail.connection(`fake-${profile}`).project('agent-mission-control');
 
       await session.composer.send_('delegate the test scouting to another session');
+      await project.expandChildren('Fix auth bug');
       await expect(project.childRow('Scout the failing test')).toBeVisible();
 
       // The child becomes the open session…

@@ -6,7 +6,7 @@ The left-hand tree of every connection, its projects and their sessions. It owns
 
 - **Connection**: a leading glyph, name, and the agent's name and version once known. Clicking the row toggles expansion. Expanding is what opens a connection's socket (unless auto-connect already did), so on a connection that isn't connected the same click also connects or retries. A disabled connection still expands, to a row offering Enable; it never opens a socket.
 - **Project**: colour-and-initial icon, label (full path as tooltip), a "+" to start a session, and a menu.
-- **Session**: title and relative time, highlighted when it is the one open in this tab. Subagent children nest under their parent row, indented, marked with a bot glyph and one step quieter. They are never root rows.
+- **Session**: title and relative time, highlighted when it is the one open in this tab. Subagent children nest under their parent row, indented, marked with a bot glyph and one step quieter. They are never root rows. The group is collapsed until expanded with the parent row's chevron, so a session that delegates a lot does not flood the rail; the chevron's tooltip says how many children are hidden.
 - **More**: pages in a project's older sessions. The connection's own refresh loads its whole listing, so only a project whose `cwd`-filtered pages outlast it needs one.
 
 Settings is not linked from the rail: the shell's brand row owns the Settings link, so the tree takes the rail's full height.
@@ -23,8 +23,8 @@ The glyph at the head of a connection row is also its status and expansion indic
 
 Only the session open in this tab shows a spinner (running) or an amber dot (a permission or elicitation is waiting). ACP cannot ask what a session is doing without opening it, so a session running in another tab shows nothing here.
 
-The exception is a subagent child. Its indicators come from the state its association reports, which is the only way a child's activity is known without opening it.
+The exception is a subagent child. Its indicators come from the state its association reports, which is the only way a child's activity is known without opening it. A collapsed group folds that onto the parent row: it takes the spinner when any hidden child is running and the dot when any needs input, so collapsed activity stays visible.
 
 ## Expansion
 
-Expansion flags are persisted per connection and per project, so the tree reopens as it was left. Opening a session, or landing on the browse pane, expands the connection and project on the path to it, once, so the rail shows where you arrived. That reveal pins nothing: collapsing any row afterwards sticks, even the ones that own the open session, until another session is opened or a fresh deep link arrives.
+Expansion flags are persisted per connection, per project and per parent session, so the tree reopens as it was left. Opening a session, or landing on the browse pane, expands the connection and project on the path to it — and the subagent group of an open child under its parent — once, so the rail shows where you arrived. That reveal pins nothing: collapsing any row afterwards sticks, even the ones that own the open session, until another session is opened or a fresh deep link arrives.

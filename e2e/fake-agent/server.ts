@@ -692,6 +692,11 @@ export class FakeAgentServer {
     return null;
   }
 
+  /** A subagent's foreground work is waiting on a request. */
+  childRequiresInput(childSessionId: string): void {
+    for (const brain of this.brains.values()) brain.debugChildRequiresInput(childSessionId);
+  }
+
   /** Script more demo turns into a session's replay history, for long-session specs. */
   appendHistory(sessionId: string, turns: number): void {
     for (const brain of this.brains.values()) brain.debugAppendHistory(sessionId, turns);

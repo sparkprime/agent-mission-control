@@ -26,6 +26,8 @@ export interface RailState {
   connections: Record<string, boolean>;
   /** `${connectionId}\u0000${cwd}` → expanded (see `projectKey`). */
   projects: Record<string, boolean>;
+  /** `${connectionId}\u0000${parentSessionId}` → subagent children expanded. */
+  subagents: Record<string, boolean>;
 }
 
 export interface TabDoc {
@@ -119,7 +121,7 @@ export class TabStore {
 function freshTabDoc(): TabDoc {
   return {
     version: TAB_VERSION,
-    rail: { connections: {}, projects: {} },
+    rail: { connections: {}, projects: {}, subagents: {} },
     railVisible: true,
     railWidth: RAIL_DEFAULT_WIDTH,
     expansions: {},
@@ -134,6 +136,7 @@ function normalizeTabDoc(raw: Record<string, unknown>): TabDoc {
     rail: {
       connections: booleanMap(rail.connections),
       projects: booleanMap(rail.projects),
+      subagents: booleanMap(rail.subagents),
     },
     railVisible: raw.railVisible !== false,
     railWidth:

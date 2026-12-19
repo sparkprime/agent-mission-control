@@ -130,6 +130,21 @@ export class RailProject {
     return this.sessions.locator('.child-rows a.session-row').filter({ hasText: title });
   }
 
+  /** The root row's chevron that expands or collapses its subagent children. */
+  childrenToggle(parentTitle: string): Locator {
+    return this.sessions
+      .locator(':scope > .session-item')
+      .filter({ hasText: parentTitle })
+      .getByRole('button', { name: /subagents/ });
+  }
+
+  /** Expand the parent's subagent children (idempotent: an open group stays open). */
+  async expandChildren(parentTitle: string): Promise<void> {
+    const toggle = this.childrenToggle(parentTitle);
+    if ((await toggle.getAttribute('aria-label')) === 'Collapse subagents') return;
+    await toggle.click();
+  }
+
   /** The project-level "Show older". */
   get showOlder(): Locator {
     return this.sessions.getByRole('button', { name: 'Show older' });

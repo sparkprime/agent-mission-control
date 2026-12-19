@@ -28,6 +28,17 @@ export abstract class FakeAgentWithSubagents extends FakeAgent {
     return grandchild.sessionId;
   }
 
+  override debugChildRequiresInput(childSessionId: string): void {
+    const child = this.sessions.get(childSessionId);
+    if (!child?.childParent || child.childParent.envelope) return;
+    const parent = this.sessions.get(child.childParent.sessionId);
+    if (!parent) return;
+    this.emitSubagentPatch(parent, {
+      sessionId: child.sessionId,
+      state: { state: 'requires_action' },
+    });
+  }
+
   // -- subagent delegation -----------------------------------------------------
 
   protected childrenOf(parentSessionId: string): MockSession[] {
@@ -91,7 +102,7 @@ export abstract class FakeAgentWithSubagents extends FakeAgent {
   }
 
   /**
-   * The delegation turn. Two real-agent behaviours, chosen by prompt text:
+   * The delegation turn. Three real-agent behaviours, chosen by prompt text:
    *
    * - "subagent" runs the spec-conformant announcement flow: `subagent_update`
    *   on the parent, the child absent from `session/list`, the client barred
@@ -102,6 +113,9 @@ export abstract class FakeAgentWithSubagents extends FakeAgent {
    *   the child is an ordinary listed and loadable session, and its updates
    *   arrive live only, wrapped in the vendor `opencode/session/child_update`
    *   envelope.
+   * - "background subagent" runs the announcement flow but ends the parent's
+   *   turn without waiting: the child keeps its running state behind the
+   *   ended turn, until cancelled or the same safety timeout.
    */
   protected override async runDelegation(
     session: MockSession,
@@ -192,11 +206,23 @@ export abstract class FakeAgentWithSubagents extends FakeAgent {
     this.emitChildState(child, 'running');
     // The child stays busy until cancelled (`session/cancel` with the child's
     // id is the one control a client has over an announced child); a safety
-    // timeout ends the turn if no cancel ever comes. 20 s, not 30: the turn
-    // has to end well inside the suite's 30 s settle deadline, or a spec that
+    // timeout ends the run if no cancel ever comes. 20 s, not 30: the run has
+    // to end well inside the suite's 30 s settle deadline, or a spec that
     // never cancels fails its own `settled()` while the timeout is still
-    // running.
-    await new Promise<void>((resolve) => {
+    // running. A background turn does not await the run: the parent's turn is
+    // over and the child outlives it.
+    const run = this.childRunsUntilCancelled(session, child);
+    if (/background/.test(text)) return;
+    await run;
+  }
+
+  /**
+   * The announced child's run: resolves on `session/cancel` or the 20 s
+   * safety timeout, then reports the child idle on its own stream and the
+   * parent's announcement.
+   */
+  private childRunsUntilCancelled(session: MockSession, child: MockSession): Promise<void> {
+    return new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         this.childWaiters.delete(child.sessionId);
         resolve();
@@ -206,13 +232,14 @@ export abstract class FakeAgentWithSubagents extends FakeAgent {
         this.childWaiters.delete(child.sessionId);
         resolve();
       });
-    });
-    const cancelled = child.cancelRequested;
-    child.childRunning = false;
-    this.emitChildState(child, 'idle', cancelled ? 'cancelled' : 'end_turn');
-    this.emitSubagentPatch(session, {
-      sessionId: child.sessionId,
-      state: { state: 'idle', stopReason: cancelled ? 'cancelled' : 'end_turn' },
+    }).then(() => {
+      const cancelled = child.cancelRequested;
+      child.childRunning = false;
+      this.emitChildState(child, 'idle', cancelled ? 'cancelled' : 'end_turn');
+      this.emitSubagentPatch(session, {
+        sessionId: child.sessionId,
+        state: { state: 'idle', stopReason: cancelled ? 'cancelled' : 'end_turn' },
+      });
     });
   }
 

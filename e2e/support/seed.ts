@@ -95,7 +95,7 @@ export async function seed(
     expiresInPath: c.expiresInPath ?? '',
     fallbackMinutes: c.fallbackMinutes ?? 0,
   }));
-  const rail: RailState = { connections: {}, projects: {} };
+  const rail: RailState = { connections: {}, projects: {}, subagents: {} };
   inputs.forEach((c, i) => {
     if (c.expanded) rail.connections[`c-e2e-${i + 1}`] = true;
   });

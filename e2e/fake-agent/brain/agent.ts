@@ -218,6 +218,9 @@ export abstract class FakeAgent {
   /** Control: an announced child announces a child of its own; returns its id. */
   abstract debugAnnounceGrandchild(childSessionId: string, title: string): string | null;
 
+  /** Control: an announced child reports `requires_action` on its parent's stream. */
+  abstract debugChildRequiresInput(childSessionId: string): void;
+
   /** Version-specific session/update notification. */
   protected abstract update(sessionId: string, update: Record<string, unknown>): void;
 

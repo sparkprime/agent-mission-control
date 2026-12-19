@@ -19,6 +19,9 @@ import { Icon } from '../../ui/icon';
 import { colorFor, fullTime, relativeTime } from '../../ui/format';
 import type { Project } from '../../core/state/project-index';
 
+/** One row of `Project.roots`: a root session and its nested subagent children. */
+type RailRow = Project['roots'][number];
+
 /**
  * `RailProject` is one project node with its session rows; `Rail` is the
  * whole tree, one section per connection, plus the footer.
@@ -62,19 +65,39 @@ import type { Project } from '../../core/state/project-index';
       <div class="sessions" role="group">
         @for (root of project().roots; track root.session.sessionId) {
           <div class="session-item" role="none">
+            @if (root.children.length > 0) {
+              <button
+                type="button"
+                class="icon-btn children-toggle"
+                (click)="toggleChildren(root, $event)"
+                [attr.aria-label]="
+                  childrenExpanded(root) ? 'Collapse subagents' : 'Expand subagents'
+                "
+                [title]="
+                  root.children.length === 1 ? '1 subagent' : root.children.length + ' subagents'
+                "
+              >
+                <app-icon
+                  [name]="childrenExpanded(root) ? 'chevronDown' : 'chevronRight'"
+                  [size]="12"
+                />
+              </button>
+            }
             <a
               class="session-row"
               role="treeitem"
               [class.active]="activeSessionId() === root.session.sessionId"
+              [class.has-children]="root.children.length > 0"
               [attr.aria-selected]="activeSessionId() === root.session.sessionId"
               [attr.aria-current]="activeSessionId() === root.session.sessionId ? 'page' : null"
+              [attr.aria-expanded]="root.children.length > 0 ? childrenExpanded(root) : null"
               [routerLink]="sessionLink(root.session)"
               [title]="sessionTitle(root.session)"
             >
-              @if (running(root.session.sessionId)) {
+              @if (rootRunning(root)) {
                 <span class="spinner" aria-label="Running"></span>
               }
-              @if (needsInput(root.session.sessionId)) {
+              @if (rootNeedsInput(root)) {
                 <span class="dot warn attention" aria-label="Needs input"></span>
               }
               <span class="session-title ellipsis grow">{{
@@ -93,7 +116,7 @@ import type { Project } from '../../core/state/project-index';
               <app-icon name="moreVertical" [size]="14" />
             </button>
           </div>
-          @if (root.children.length > 0) {
+          @if (root.children.length > 0 && childrenExpanded(root)) {
             <div
               class="child-rows"
               role="group"
@@ -205,6 +228,16 @@ import type { Project } from '../../core/state/project-index';
       width: 22px;
       height: 22px;
     }
+    /* The subagent chevron pins to the row's left edge, inside the extra
+     * padding only rows with children carry, so childless rows are unchanged. */
+    .children-toggle {
+      position: absolute;
+      top: 50%;
+      left: 2px;
+      transform: translateY(-50%);
+      width: 18px;
+      height: 18px;
+    }
     .session-row {
       display: flex;
       align-items: center;
@@ -214,6 +247,9 @@ import type { Project } from '../../core/state/project-index';
       border-radius: var(--radius-sm);
       color: var(--text-muted);
       text-decoration: none;
+    }
+    .session-row.has-children {
+      padding-left: 24px;
     }
     .session-row.active {
       background: var(--bg-inset);
@@ -306,6 +342,41 @@ class RailProject {
       return open.model.state().activity === 'running';
     }
     return this.runtime().activityOf(sessionId)?.state === 'running';
+  }
+
+  /**
+   * A parent session's subagent children are collapsed until this tab
+   * expands them, so the rail stays compact where an agent delegates a lot.
+   */
+  childrenExpanded(root: RailRow): boolean {
+    return this.runtime().isSubagentGroupExpanded(root.session.sessionId);
+  }
+
+  toggleChildren(root: RailRow, event: Event): void {
+    event.stopPropagation();
+    this.runtime().setSubagentGroupExpanded(root.session.sessionId, !this.childrenExpanded(root));
+  }
+
+  /**
+   * The parent row's spinner: its own, or any hidden child's while the group
+   * is collapsed — the fold is the only place a collapsed child's activity
+   * is visible. Expanded, each row carries its own.
+   */
+  rootRunning(root: RailRow): boolean {
+    if (this.running(root.session.sessionId)) return true;
+    return (
+      !this.childrenExpanded(root) &&
+      root.children.some((child) => this.childRunning(child.sessionId))
+    );
+  }
+
+  /** The parent row's input dot, folded the same way as its spinner. */
+  rootNeedsInput(root: RailRow): boolean {
+    if (this.needsInput(root.session.sessionId)) return true;
+    return (
+      !this.childrenExpanded(root) &&
+      root.children.some((child) => this.childNeedsInput(child.sessionId))
+    );
   }
 
   /**
@@ -711,6 +782,13 @@ export class Rail {
         if (runtime && !runtime.expanded()) runtime.setExpanded(true);
         if (runtime && !runtime.isProjectExpanded(open.cwd)) {
           runtime.setProjectExpanded(open.cwd, true);
+        }
+        // An open subagent child is reached through its parent's row, so
+        // the reveal opens that row's collapsed group too — once, like the
+        // connection and project above it.
+        const parent = runtime?.subagents.associationOf(open.sessionId)?.parentSessionId;
+        if (runtime && parent && !runtime.isSubagentGroupExpanded(parent)) {
+          runtime.setSubagentGroupExpanded(parent, true);
         }
       });
     });

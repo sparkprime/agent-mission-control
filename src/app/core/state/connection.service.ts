@@ -437,6 +437,25 @@ export class ConnectionService implements ConnectionHost {
       projects: { ...this.tab.rail().projects, [projectKey(connectionId, cwd)]: expanded },
     });
   }
+
+  /** A parent session's subagent children are collapsed until expanded here. */
+  isSubagentGroupExpanded(connectionId: string, parentSessionId: string): boolean {
+    return this.tab.rail().subagents[subagentGroupKey(connectionId, parentSessionId)] === true;
+  }
+
+  setSubagentGroupExpanded(connectionId: string, parentSessionId: string, expanded: boolean): void {
+    this.tab.updateRail({
+      subagents: {
+        ...this.tab.rail().subagents,
+        [subagentGroupKey(connectionId, parentSessionId)]: expanded,
+      },
+    });
+  }
+}
+
+/** `${connectionId}\u0000${parentSessionId}`, the tab document's subagent-group key. */
+function subagentGroupKey(connectionId: string, parentSessionId: string): string {
+  return `${connectionId}\u0000${parentSessionId}`;
 }
 
 /** Every field is a primitive, so a field added to the config is compared without being listed. */
