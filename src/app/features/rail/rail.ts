@@ -654,9 +654,15 @@ class RailProject {
       min-height: 0;
       width: 100%;
     }
+    /*
+     * The gutter is reserved even when nothing overflows, so collapsing a
+     * project doesn't shift the right-aligned row actions and agent names
+     * sideways as the scrollbar appears and disappears.
+     */
     .rail-scroll {
       flex: 1 1 auto;
       overflow-y: auto;
+      scrollbar-gutter: stable;
       padding: var(--pad-sm) 0 var(--pad-lg);
     }
     .conn {
