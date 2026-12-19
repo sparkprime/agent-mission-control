@@ -22,9 +22,14 @@
  * Arrow keys move, Enter or Tab inserts `/name `, Esc closes. A command is
  * sent as ordinary prompt text, as ACP specifies.
  *
- * **Send, Stop, queued.** While a turn runs, Send becomes Stop (Esc in the
- * input does the same, after closing the popover). Stop sends `session/cancel`
- * and the button reads "Stopping…" until the agent reports idle. Whether the
+ * **Send, Stop, queued.** Send and Stop are one button that keeps its box and
+ * changes its fill, icon and label. While a turn runs, Send becomes Stop (Esc
+ * in the input does the same, after closing the popover). Stop sends
+ * `session/cancel` and the button reads "Stopping…" until the agent reports
+ * idle. A v1 agent that refuses a prompt while this tab sees no work is
+ * probably busy with something unreported (`SessionStore.suspectedBusy`): the
+ * button reads Stop, the refused words return to the input, and Stop's
+ * "Stopping…" is bounded because no end will be reported. Whether the
  * user may send during a turn depends on the agent: on ACP v2 the agent
  * queues the prompt in order and the message carries a "queued" badge; on v1
  * the input is disabled while running, with an explanation. For a subagent
@@ -161,25 +166,22 @@ const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/web
         @if (sendError()) {
           <span class="badge danger" role="alert">{{ sendError() }}</span>
         }
-        @if (running()) {
-          <button
-            type="button"
-            class="btn danger stop"
-            (click)="stop()"
-            [disabled]="stopping() || !canStop()"
-            [title]="canStop() ? '' : 'This subagent does not accept cancellation'"
-          >
-            @if (stopping()) {
-              <span class="spinner"></span>
-            }
-            {{ stopping() ? 'Stopping…' : 'Stop' }}
-          </button>
-        } @else {
-          <button type="button" class="btn primary send" (click)="send()" [disabled]="!canSend()">
-            <app-icon name="send" [size]="13" />
-            Send
-          </button>
-        }
+        <button
+          type="button"
+          class="btn action"
+          [class.primary]="!stoppable()"
+          [class.stop]="stoppable()"
+          (click)="stoppable() ? stop() : send()"
+          [disabled]="stoppable() ? stopping() || !canStop() : !canSend()"
+          [title]="actionTitle()"
+        >
+          @if (stopping()) {
+            <span class="spinner"></span>
+          } @else {
+            <app-icon [name]="stoppable() ? 'stop' : 'send'" [size]="12" />
+          }
+          {{ stopping() ? 'Stopping…' : stoppable() ? 'Stop' : 'Send' }}
+        </button>
       </div>
 
       @if (disabledReason()) {
@@ -258,6 +260,31 @@ const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/web
       flex-wrap: nowrap;
       min-height: 32px;
       padding: 0 2px;
+    }
+    /* Send and Stop are one button, so it keeps its box and only the fill
+       changes. It is cut to the config pills beside it (same radius, type size
+       and padding), so the toolbar reads as one row. */
+    .action {
+      min-width: 96px;
+      justify-content: center;
+      padding: 3px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      box-shadow: none;
+    }
+    /* Hover restated: .btn:hover:not(:disabled) out-specifies .action.stop. */
+    .action.stop,
+    .action.stop:hover:not(:disabled) {
+      background: var(--danger);
+      border-color: transparent;
+      color: var(--accent-text);
+    }
+    .action.stop:hover:not(:disabled) {
+      filter: brightness(1.08);
+    }
+    .action.stop .spinner {
+      border-color: color-mix(in srgb, currentColor 35%, transparent);
+      border-top-color: currentColor;
     }
     /* The bar takes the row's slack and shrinks first: its pills wrap inside
        it before Send gives up its place at the right of the row. */
@@ -420,6 +447,22 @@ export class Composer {
     // that never reports (see `SessionStore.prompt`).
     return activity === 'running' || activity === 'requires_action';
   });
+  /**
+   * The action button reads Stop: work is observed, a cancel is settling, or
+   * the agent just refused a prompt as if busy while none was visible
+   * (`SessionStore.suspectedBusy`). Only `running` gates the input: a
+   * suspicion must not lock the composer.
+   */
+  readonly stoppable = computed(
+    () => this.running() || this.stopping() || this.sessionStore.suspectedBusy(),
+  );
+  readonly actionTitle = computed(() => {
+    if (!this.stoppable()) return '';
+    if (!this.canStop()) return 'This subagent does not accept cancellation';
+    return this.running() || this.stopping()
+      ? ''
+      : 'The agent refused the message and may still be working. Stop it, then send again.';
+  });
   readonly commands = computed(() => this.model().state().commands);
 
   readonly imagesAllowed = computed(
@@ -527,7 +570,7 @@ export class Composer {
       this.send();
       return;
     }
-    if (event.key === 'Escape' && this.running()) {
+    if (event.key === 'Escape' && this.stoppable()) {
       event.preventDefault();
       this.stop();
     }
@@ -539,7 +582,7 @@ export class Composer {
       this.slashOpen.set(false);
       return true;
     }
-    if (this.running()) {
+    if (this.stoppable()) {
       this.stop();
       return true;
     }
@@ -571,12 +614,13 @@ export class Composer {
     const open = this.open();
     if (!open) return;
     const draft = this.draft();
+    const attachments = this.attachments();
     const content: ContentBlock[] = [];
     if (draft.trim().length > 0) {
       // A slash command is ordinary prompt text; ACP has no separate invocation.
       content.push({ type: 'text', text: draft });
     }
-    for (const attachment of this.attachments()) {
+    for (const attachment of attachments) {
       const block: ImageBlock = {
         type: 'image',
         data: attachment.data,
@@ -588,7 +632,16 @@ export class Composer {
     this.drafts.set(open.connection.id, open.sessionId, '');
     this.drafts.setAttachments(open.connection.id, open.sessionId, []);
     this.attachmentsVersion.update((version) => version + 1);
-    await this.sessionStore.prompt(content);
+    if (await this.sessionStore.prompt(content)) return;
+    // Refused and shown nowhere else: the words go back to the input, unless
+    // the user has already started something new there.
+    if (this.drafts.get(open.connection.id, open.sessionId) === '') {
+      this.drafts.set(open.connection.id, open.sessionId, draft);
+    }
+    if (this.drafts.getAttachments(open.connection.id, open.sessionId).length === 0) {
+      this.drafts.setAttachments(open.connection.id, open.sessionId, attachments);
+      this.attachmentsVersion.update((version) => version + 1);
+    }
   }
 
   stop(): void {

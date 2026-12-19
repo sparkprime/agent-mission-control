@@ -42,6 +42,8 @@ test.describe('connections', () => {
     const connections = new ConnectionsPage(page);
     await page.goto('/settings');
     const card = connections.card('fake-v2');
+    await expect(card.statusBadge).toHaveText(/ready/);
+    const mark = agent.log.mark();
     await card.testButton.click();
     await expect(card.testingRow).toBeVisible();
     // The matrix: protocol version, agent, capabilities.
@@ -63,6 +65,105 @@ test.describe('connections', () => {
     await expect(auth).toContainText('terminal');
     // The terminal method's args are the command to run on the agent's host.
     await expect(auth).toContainText('auth login');
+    // A runtime that is up is never disturbed by a Test: the badge never
+    // left ready, and the probe's initialize is the only one — a reconnect
+    // would show as a second one.
+    await expect(card.statusBadge).toHaveText(/ready/);
+    expect(agent.log.count('initialize', mark)).toBe(1);
+    await settled(page, agent);
+    // The test connection's socket closes when the test finishes.
+    allow.socketClose();
+  });
+
+  test('a successful Test reconnects a connection sitting in error', async ({
+    page,
+    agent,
+    allow,
+  }) => {
+    await seed(page, agent);
+    // The server is down at load, so the auto-connect lands the connection
+    // in error — the state whose remedy a Test is.
+    agent.faults.refuseConnections(true);
+    await page.goto('/settings');
+    const connections = new ConnectionsPage(page);
+    const card = connections.card('fake-v2');
+    await expect(card.statusBadge).toHaveText(/error/);
+    // The server is back, and a Test that reaches it proved everything a
+    // connect needs, so the runtime reconnects on it without a separate
+    // press of Reconnect.
+    agent.faults.refuseConnections(false);
+    const mark = agent.log.mark();
+    await card.testButton.click();
+    await expect(card.protocolBadge).toHaveText('protocol v2');
+    await expect(card.statusBadge).toHaveText(/ready/);
+    await settled(page, agent);
+    // The probe's initialize and the reconnect's: the runtime itself
+    // re-connected, not just the probe.
+    expect(agent.log.count('initialize', mark)).toBe(2);
+    // The test connection's socket closes when the test finishes.
+    allow.socketClose();
+  });
+
+  test('a successful Test reconnects a connection parked at auth-required', async ({
+    page,
+    agent,
+    allow,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/settings');
+    const connections = new ConnectionsPage(page);
+    const card = connections.card('fake-v2');
+    await expect(card.statusBadge).toHaveText(/ready/);
+    // The socket drops and the cycle's attempt is told to authenticate: a
+    // terminal state only the user's next move can end. Two once-faults,
+    // because a failed negotiation retries the request v1-shaped — both
+    // attempts must fail, and both faults are spent on them, leaving none
+    // for the probe.
+    agent.faults.error(
+      'initialize',
+      { code: -32001, message: 'authentication required: log in again' },
+      { once: true },
+    );
+    agent.faults.error(
+      'initialize',
+      { code: -32001, message: 'authentication required: log in again' },
+      { once: true },
+    );
+    agent.faults.dropSockets('now');
+    await expect(card.statusBadge).toHaveText(/auth required/);
+    // The fault was spent on the cycle's attempt, so the probe succeeds and
+    // the runtime retries with the credentials that now work.
+    const mark = agent.log.mark();
+    await card.testButton.click();
+    await expect(card.protocolBadge).toHaveText('protocol v2');
+    await expect(card.statusBadge).toHaveText(/ready/);
+    await settled(page, agent);
+    // The probe's initialize and the reconnect's.
+    expect(agent.log.count('initialize', mark)).toBe(2);
+    // The test connection's socket closes when the test finishes.
+    allow.socketClose();
+  });
+
+  test('a successful Test during a reconnect cycle recovers the connection', async ({
+    page,
+    agent,
+    allow,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/settings');
+    const connections = new ConnectionsPage(page);
+    const card = connections.card('fake-v2');
+    await expect(card.statusBadge).toHaveText(/ready/);
+    // The socket drops into a cycle whose attempts the server refuses: the
+    // badge sits at reconnecting on a pending backoff wait.
+    agent.faults.refuseConnections(true);
+    agent.faults.dropSockets('now');
+    await expect(card.statusBadge).toHaveText(/reconnecting/);
+    // The server returns; the probe succeeds and the runtime reconnects on
+    // it at once, skipping the cycle's remaining wait.
+    agent.faults.refuseConnections(false);
+    await card.testButton.click();
+    await expect(card.statusBadge).toHaveText(/ready/);
     await settled(page, agent);
     // The test connection's socket closes when the test finishes.
     allow.socketClose();
@@ -291,10 +392,15 @@ test.describe('connections', () => {
     const connections = new ConnectionsPage(page);
     await page.goto('/settings');
     const card = connections.card('dead-endpoint');
+    // The load-time auto-connect failed: the badge states the error the
+    // Test is about to agree with.
+    await expect(card.statusBadge).toHaveText(/error/);
     await card.testButton.click();
     await expect(card.matrixError).toContainText(
       'the server is unreachable, or the browser refused the connection',
     );
+    // A failed Test changes nothing: the connection keeps its error state.
+    await expect(card.statusBadge).toHaveText(/error/);
     await settled(page, agent);
   });
 

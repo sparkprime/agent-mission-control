@@ -1,8 +1,10 @@
 import { test, expect, settled } from '../fixtures';
 import { seed } from '../support/seed';
 import { Rail } from '../pages/rail';
-import { SessionPage } from '../pages/session';
+import { SessionPage, Transcript } from '../pages/session';
 import { openSeededSession } from '../pages/flows';
+import { menu } from '../pages/menu';
+import type { Locator } from '@playwright/test';
 
 /** A 1×1 PNG: the smallest image the picker accepts. */
 const PIXEL_PNG = Buffer.from(
@@ -157,6 +159,92 @@ test.describe('composer and turns', () => {
     const session = new SessionPage(page);
     await session.composer.send_('this will fail');
     await expect(session.composer.sendErrorBadge).toContainText('model offline');
+    await settled(page, agent);
+  });
+
+  test('a v1 agent that refuses a prompt as busy offers Stop and gives the words back', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent, { connections: [{ profile: 'v1' }] });
+    agent.faults.error(
+      'session/prompt',
+      { code: -32603, message: 'Session already has an active ACP prompt: s' },
+      { once: true },
+    );
+    await page.goto('/');
+    await openSeededSession(page, agent, { profile: 'v1', connectionName: 'fake-v1' });
+    const session = new SessionPage(page);
+    await session.composer.send_('are you there');
+    await expect(session.composer.sendErrorBadge).toContainText('active ACP prompt');
+    // The agent says busy while nothing is visible: Stop is offered, the
+    // refused message is not left in the transcript, and the text returns.
+    await expect(session.composer.stop).toBeVisible();
+    await expect(session.composer.stop).toBeEnabled();
+    await expect(session.composer.textarea).toHaveValue('are you there');
+    await expect(session.composer.textarea).toBeEnabled();
+    await expect(new Transcript(page).userMessage('are you there')).toHaveCount(0);
+
+    // Stop is a cancel whose outcome nobody reports: it settles back to Send.
+    await session.composer.stop.click();
+    await expect(session.composer.send).toBeVisible({ timeout: 10_000 });
+    expect(agent.log.count('session/cancel')).toBe(1);
+
+    await session.composer.send.click();
+    await session.permission.option('Allow once').click();
+    await expect(session.composer.send).toBeVisible();
+    await expect(new Transcript(page).userMessage('are you there')).toHaveCount(1);
+    await settled(page, agent);
+  });
+
+  test('a refusal on a v2 agent does not offer Stop', async ({ page, agent }) => {
+    await seed(page, agent);
+    agent.faults.error('session/prompt', { code: -32001, message: 'oracle: model offline' });
+    await page.goto('/');
+    await openSeededSession(page, agent);
+    const session = new SessionPage(page);
+    await session.composer.send_('this will fail');
+    await expect(session.composer.sendErrorBadge).toContainText('model offline');
+    await expect(session.composer.stop).toHaveCount(0);
+    await expect(session.composer.textarea).toHaveValue('this will fail');
+    await settled(page, agent);
+  });
+
+  test('the session menu can cancel a turn the tab cannot see', async ({ page, agent }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    await openSeededSession(page, agent);
+    const session = new SessionPage(page);
+    await session.actionsButton.click();
+    await menu(page).item('Cancel current turn').click();
+    await expect.poll(() => agent.log.count('session/cancel')).toBe(1);
+    await settled(page, agent);
+  });
+
+  test('Send and Stop are one button box, the height of the pills beside it', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    await openSeededSession(page, agent);
+    const session = new SessionPage(page);
+    const box = async (locator: Locator) => {
+      const found = await locator.boundingBox();
+      if (!found) throw new Error('button not laid out');
+      return found;
+    };
+    const send = await box(session.composer.send);
+    const pill = await box(page.locator('app-composer .pill-btn').first());
+    expect(Math.abs(send.height - pill.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(send.y - pill.y)).toBeLessThanOrEqual(1);
+
+    await session.composer.send_('hold here');
+    await expect(session.composer.stop).toBeVisible();
+    const stop = await box(session.composer.stop);
+    expect(stop).toEqual(send);
+    await session.permission.option('Allow once').click();
+    await expect(session.composer.send).toBeVisible();
     await settled(page, agent);
   });
 

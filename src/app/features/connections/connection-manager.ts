@@ -1183,6 +1183,16 @@ export class ConnectionManager {
       };
       adapter.dispose();
       this.testResults.update((r) => ({ ...r, [runtime.id]: result }));
+      // The probe reached an endpoint the runtime believes is failed, and
+      // proved everything a connect needs — the endpoint answers initialize
+      // and advertises session/list — so the runtime retries the real
+      // connection at once instead of keeping a failed badge on a live
+      // endpoint. A runtime that is up is left alone, and a failed Test
+      // changes nothing.
+      const status = runtime.status();
+      if (status === 'error' || status === 'auth-required' || status === 'reconnecting') {
+        runtime.reconnect();
+      }
     } catch (err) {
       this.testResults.update((r) => ({
         ...r,

@@ -36,6 +36,9 @@ import { DraftStore } from './drafts';
 import { SessionModel } from './session.model';
 import { PersistenceStore } from '../persistence/local-storage';
 
+/** How long "Stopping…" waits on a cancel whose outcome this tab cannot observe. */
+const STOP_GRACE_MS = 3000;
+
 export interface OpenSession {
   connection: ConnectionRuntime;
   sessionId: string;
@@ -74,6 +77,13 @@ export class SessionStore {
   readonly openError = signal<{ title: string; detail?: string } | null>(null);
   /** Client-side "Stopping…" state after the user pressed Stop; cleared when the agent reports idle. */
   readonly stopping = signal(false);
+  /**
+   * A prompt was refused by an agent that takes none during work, while this
+   * tab saw no work: the agent is probably busy with something unreported.
+   * Offers Stop in the composer; cleared by the next prompt, a cancel, or
+   * work becoming visible.
+   */
+  readonly suspectedBusy = signal(false);
   /** Config option currently being applied. */
   readonly pendingOption = signal<string | null>(null);
   /** Sent-prompt failures shown inline. */
@@ -83,6 +93,7 @@ export class SessionStore {
   /** Rename failures shown inline in the header. */
   readonly renameError = signal<string | null>(null);
 
+  private stopGrace: ReturnType<typeof setTimeout> | undefined;
   private readonly locallyCreated = new Set<string>();
   private generation = 0;
 
@@ -114,6 +125,8 @@ export class SessionStore {
     }
     this.openError.set(null);
     this.stopping.set(false);
+    this.suspectedBusy.set(false);
+    clearTimeout(this.stopGrace);
     this.renameError.set(null);
     const connection = this.connections.get(connId);
     if (!connection || !connection.config.enabled) {
@@ -515,16 +528,22 @@ export class SessionStore {
 
   // -- interaction ------------------------------------------------------------
 
-  async prompt(content: ContentBlock[]): Promise<void> {
+  /**
+   * Send a prompt. False when it was refused and left no trace in the
+   * transcript, so the caller can give the text back to the user; true when it
+   * was accepted, or may have been (a connection lost mid-send).
+   */
+  async prompt(content: ContentBlock[]): Promise<boolean> {
     const open = this.current();
     const api = open?.connection.sessionApi();
-    if (!open || !api) return;
+    if (!open || !api) return false;
     if (open.connection.subagents.associations().has(open.sessionId)) {
       // A child takes its work from its parent; prompting it is not permitted.
       this.sendError.set('This is a subagent session — send instructions through its parent.');
-      return;
+      return false;
     }
     this.sendError.set(null);
+    this.suspectedBusy.set(false);
     // `unknown` is "cannot tell", not "working": blocking on it would
     // disable the composer forever against an agent that never reports (a v1
     // session re-attached mid-turn). A prompt sent into work the client
@@ -533,10 +552,11 @@ export class SessionStore {
     const busy =
       open.model.state().activity === 'running' ||
       open.model.state().activity === 'requires_action';
-    const queued = busy && (open.connection.capabilities()?.queuedPrompts ?? false);
+    const caps = open.connection.capabilities();
+    const queued = busy && (caps?.queuedPrompts ?? false);
     if (busy && !queued) {
       this.sendError.set('This agent cannot receive a prompt while it is working.');
-      return;
+      return false;
     }
     open.prompted = true;
     const localId = open.model.insertLocalUserMessage(content);
@@ -556,14 +576,24 @@ export class SessionStore {
           open.model.setQueued(localId, false);
         }
       }
+      return true;
     } catch (err) {
       if (open.pendingLocalIds.includes(localId)) {
         open.pendingLocalIds.splice(open.pendingLocalIds.indexOf(localId), 1);
       }
       open.model.setQueued(localId, false);
-      this.sendError.set(
-        isConnectionLost(err) ? 'Connection lost while sending.' : describeError(err),
-      );
+      if (isConnectionLost(err)) {
+        // The agent may have received it: the local message stands.
+        this.sendError.set('Connection lost while sending.');
+        return true;
+      }
+      open.model.discardLocalMessage(localId);
+      this.sendError.set(describeError(err));
+      // An agent that takes no prompts during work, refusing one while no
+      // work is visible here, is most likely busy with something this tab
+      // cannot see; Stop is the way to find out.
+      if (!caps?.queuedPrompts && this.current() === open) this.suspectedBusy.set(true);
+      return false;
     }
   }
 
@@ -578,9 +608,17 @@ export class SessionStore {
     // Work this client only inferred has no end it can observe, so there is
     // nothing to wait for: the connection releases it to `unknown`.
     if (!assoc && open.connection.releaseInferredRunning(open.sessionId)) return;
+    this.suspectedBusy.set(false);
     this.stopping.set(true);
     // "Stopping…" clears when the agent reports idle (state update on v2,
-    // prompt response on v1) — handled in the event subscription.
+    // prompt response on v1) — handled in the event subscription. Work this
+    // tab cannot see reports no end, so there the wait is bounded: the next
+    // send shows whether the cancel took.
+    const activity = open.model.state().activity;
+    if (!assoc && activity !== 'running' && activity !== 'requires_action') {
+      clearTimeout(this.stopGrace);
+      this.stopGrace = setTimeout(() => this.stopping.set(false), STOP_GRACE_MS);
+    }
   }
 
   /** Set a config option; the response carries the complete list. */
@@ -718,6 +756,12 @@ export class SessionStore {
           (tagged.event.state === 'idle' || tagged.event.state === 'unknown')
         ) {
           this.stopping.set(false);
+        }
+        if (
+          tagged.event.t === 'activity' &&
+          (tagged.event.state === 'running' || tagged.event.state === 'requires_action')
+        ) {
+          this.suspectedBusy.set(false);
         }
       },
       onRequest: (request) => open.model.addPending(request),

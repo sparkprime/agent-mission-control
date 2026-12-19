@@ -352,6 +352,14 @@ export class SessionModel {
     return id;
   }
 
+  /** Drops a local message the agent refused, so the transcript does not show a send that never happened. */
+  discardLocalMessage(localId: string): void {
+    const key = `message:user:${localId}`;
+    if (!this.entitySignals.delete(key)) return;
+    this.timelineKeys.delete(key);
+    this.timeline.set(this.timeline().filter((k) => k !== key));
+  }
+
   /**
    * Rename a local message to the id the agent gave it. If the agent's own
    * copy already arrived, the local one is dropped (keeping its content when

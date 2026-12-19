@@ -70,11 +70,19 @@ handles every session that is not the adapter's own turn:
 
 ### What the UI does with each state
 
-- `unknown` does not block the composer, and Stop hides: an agent that never
+- `unknown` does not block the composer, and Stop hides until a refused prompt suggests work: an agent that never
   reports, such as any v1 session mid-attach, must not disable it forever. A
   prompt sent into work the client cannot see is answered by the agent —
   queued or refused — which is recoverable in a way a permanently disabled
   composer is not.
+- A prompt the agent refuses while the state is `unknown` or `idle` is
+  evidence the agent is busy with work this tab cannot see: v1 takes no prompt
+  during work, so the refusal is the agent's own report. The composer's button
+  turns to Stop (`SessionStore.suspectedBusy`), the refused words return to
+  the input, and the session menu's "Cancel current turn" is always there for
+  the same purpose. The cancel's outcome is unobservable, so its "Stopping…" is
+  bounded at a few seconds; the next send shows whether it took, and a second
+  refusal offers Stop again.
 - Inferred `running` does block it: v1 does not accept prompts during work, so
   the composer says why. The rail marks the row from the same record.
 - A subagent child reads its activity from its association, never from this

@@ -465,6 +465,14 @@ export class SessionHeader {
         action: () => void navigator.clipboard?.writeText(open.cwd),
       },
       {
+        label: 'Cancel current turn',
+        icon: 'stop',
+        // Always offered: a session that looks idle here may still be working.
+        disabled: !!child && !child.cancel,
+        hint: child && !child.cancel ? 'not supported' : undefined,
+        action: () => this.sessionStore.cancel(),
+      },
+      {
         label: 'Open in new tab',
         icon: 'external',
         // The route's own URL, built the way `routerLink` builds `href`
