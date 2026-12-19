@@ -5,6 +5,7 @@ import type {
   PersistedConnection,
   PersistedDoc,
 } from '../../src/app/core/persistence/local-storage';
+import { DEFAULT_TICKET_EXCHANGE } from '../../src/app/core/acp/transport/ticket-transport';
 import type { RailState, TabDoc } from '../../src/app/core/persistence/tab-store';
 import type { FakeAgentServer } from '../fake-agent/server';
 import type { Profile } from '../fake-agent/wire';
@@ -43,14 +44,20 @@ export interface SeedInput {
   expanded?: boolean;
   /** Override the URL (e.g. a dead endpoint for failure scenarios). */
   url?: string;
-  /** The acp-demux backend type with seeded credentials (Standard otherwise). */
-  backend?: 'acp-demux';
-  /** The acp-demux authentication type (basic when a key is given, none otherwise). */
+  /** The ticket backend type with seeded credentials (Standard otherwise). */
+  backend?: 'ticket';
+  /** The ticket authentication type (basic when a key is given, none otherwise). */
   auth?: AuthType;
-  /** HTTP Basic username for the acp-demux ticket request. */
+  /** HTTP Basic username for the ticket request. */
   username?: string;
-  /** The acp-demux key; seeded keys are remembered ones (they go in the shared document). */
+  /** The ticket key; seeded keys are remembered ones (they go in the shared document). */
   key?: string;
+  /** The ticket endpoint: a path, a whole http(s) URL, or '' for the connection's own path (default `/ticket`). */
+  ticketEndpoint?: string;
+  /** The JSON path of the ticket in the endpoint's answer (default `ticket`). */
+  ticketJsonPath?: string;
+  /** What the ticket is appended to for the subprotocol; '' offers the bare ticket (default `acp-ticket.`). */
+  ticketSubprotocol?: string;
   /** The token endpoint's URL (auth token-endpoint). */
   tokenUrl?: string;
   /** The JSON path of the minted token in the endpoint's answer. */
@@ -80,6 +87,9 @@ export async function seed(
     auth: c.auth ?? (c.key ? 'basic' : 'none'),
     username: c.username ?? '',
     key: c.key ?? '',
+    ticketEndpoint: c.ticketEndpoint ?? DEFAULT_TICKET_EXCHANGE.ticketEndpoint,
+    ticketJsonPath: c.ticketJsonPath ?? DEFAULT_TICKET_EXCHANGE.ticketJsonPath,
+    ticketSubprotocol: c.ticketSubprotocol ?? DEFAULT_TICKET_EXCHANGE.ticketSubprotocol,
     tokenUrl: c.tokenUrl ?? '',
     tokenPath: c.tokenPath ?? '',
     expiresInPath: c.expiresInPath ?? '',
@@ -90,7 +100,7 @@ export async function seed(
     if (c.expanded) rail.connections[`c-e2e-${i + 1}`] = true;
   });
   const doc: PersistedDoc = {
-    version: 8,
+    version: 10,
     connections,
     prefs: { ...DEFAULT_PREFS, ...(input.prefs ?? {}) },
     subagents: {},

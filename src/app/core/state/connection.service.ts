@@ -26,7 +26,7 @@ import {
 } from '../persistence/local-storage';
 import { clearSessionKey, sessionKeyFor, setSessionKey } from '../persistence/session-keys';
 import { TabStore } from '../persistence/tab-store';
-import type { TicketAuth } from '../acp/transport/acp-demux-transport';
+import type { TicketAuth } from '../acp/transport/ticket-transport';
 
 /**
  * Owns one runtime per configured connection. With the auto-connect preference
@@ -115,7 +115,7 @@ export class ConnectionService implements ConnectionHost {
 
   /**
    * What the connections dialog saves: one write of every config field,
-   * including the routing of the acp-demux key (the Basic password or the
+   * including the routing of the ticket key (the Basic password or the
    * shared key). A key saved with its section's *remember* consent goes
    * into the shared document; one saved without it goes into this tab's
    * `sessionStorage` only. Either way the key lives in exactly one
@@ -139,13 +139,16 @@ export class ConnectionService implements ConnectionHost {
     key: string;
     /** The consent that puts the key in the shared document. */
     rememberKey: boolean;
+    ticketEndpoint: string;
+    ticketJsonPath: string;
+    ticketSubprotocol: string;
     tokenUrl: string;
     tokenPath: string;
     expiresInPath: string;
     fallbackMinutes: number | null;
   }): boolean {
-    const acpDemux = input.backend === 'acp-demux';
-    const auth: AuthType = acpDemux ? input.auth : 'none';
+    const ticketed = input.backend === 'ticket';
+    const auth: AuthType = ticketed ? input.auth : 'none';
     const basic = auth === 'basic';
     const sharedKey = auth === 'shared-key';
     const tokenEndpoint = auth === 'token-endpoint';
@@ -159,6 +162,9 @@ export class ConnectionService implements ConnectionHost {
       auth,
       username: basic ? input.username.trim() : '',
       key: input.rememberKey ? typedKey : '',
+      ticketEndpoint: input.ticketEndpoint.trim(),
+      ticketJsonPath: input.ticketJsonPath.trim(),
+      ticketSubprotocol: input.ticketSubprotocol.trim(),
       tokenUrl: tokenEndpoint ? input.tokenUrl.trim() : '',
       tokenPath: tokenEndpoint ? input.tokenPath.trim() : '',
       expiresInPath: tokenEndpoint ? input.expiresInPath.trim() : '',
@@ -208,7 +214,7 @@ export class ConnectionService implements ConnectionHost {
   }
 
   /**
-   * The credential a connect should present to the acp-demux ticket
+   * The credential a connect should present to the ticket
    * endpoint: the shared key from the shared document when it was
    * remembered, from this tab's session storage when it was not
    * (docs/decisions/key-storage.md), or the token endpoint's config — and
@@ -218,7 +224,7 @@ export class ConnectionService implements ConnectionHost {
    * fields are no secrets and come straight from the document.
    */
   effectiveAuth(config: PersistedConnection): TicketAuth | null {
-    if (config.backend !== 'acp-demux') return null;
+    if (config.backend !== 'ticket') return null;
     if (config.auth === 'basic' || config.auth === 'shared-key') {
       const key = config.key || sessionKeyFor(config.id);
       if (!key) return null;
@@ -433,22 +439,13 @@ export class ConnectionService implements ConnectionHost {
   }
 }
 
+/** Every field is a primitive, so a field added to the config is compared without being listed. */
 function sameConfig(a: PersistedConnection, b: PersistedConnection): boolean {
-  return (
-    a.id === b.id &&
-    a.name === b.name &&
-    a.url === b.url &&
-    a.enabled === b.enabled &&
-    a.order === b.order &&
-    a.backend === b.backend &&
-    a.auth === b.auth &&
-    a.username === b.username &&
-    a.key === b.key &&
-    a.tokenUrl === b.tokenUrl &&
-    a.tokenPath === b.tokenPath &&
-    a.expiresInPath === b.expiresInPath &&
-    a.fallbackMinutes === b.fallbackMinutes
-  );
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof PersistedConnection>;
+  for (const key of keys) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
 }
 
 function sameSubagents(a: PersistedSubagent[], b: PersistedSubagent[]): boolean {

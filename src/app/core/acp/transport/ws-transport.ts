@@ -81,7 +81,7 @@ function openFailureMessage(url: string): string {
  * Await a socket's open handshake. `onFailure` builds the error a socket that
  * never opened throws — one per failure — so a connect that never reached a
  * socket fails with its own meaning instead of the read loop's "Connection
- * lost". The ticketed path of `acp-demux-transport.ts` uses the same wait for
+ * lost". The ticketed path of `ticket-transport.ts` uses the same wait for
  * its own refusal meanings.
  */
 export async function awaitSocketOpen(

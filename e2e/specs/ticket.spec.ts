@@ -3,18 +3,19 @@ import { seed } from '../support/seed';
 import { Rail } from '../pages/rail';
 
 /**
- * The acp-demux backend: a typed credential exchanged for a single-use
+ * The ticket backend: a typed credential exchanged for a single-use
  * ticket at the server's `POST <path>/ticket`, presented as the
- * `acp-ticket.*` subprotocol — the Basic password, or the shared key sent
+ * `acp-ticket.*` subprotocol (the defaults; `ticket-names.spec.ts` covers the
+ * configurable names) — the Basic password, or the shared key sent
  * whole as the Bearer credential. One ticket per socket (reconnects fetch a
  * fresh one), the failure meanings the dialog and rail state, and the plain
  * socket of a passwordless connection.
  */
-test.describe('acp-demux tickets', () => {
+test.describe('ticket exchange', () => {
   test('a keyed connection exchanges one ticket per socket', async ({ page, agent }) => {
     agent.tickets.require('sekret');
     await seed(page, agent, {
-      connections: [{ profile: 'v2', backend: 'acp-demux', username: 'ada', key: 'sekret' }],
+      connections: [{ profile: 'v2', backend: 'ticket', username: 'ada', key: 'sekret' }],
     });
     await page.goto('/');
     const rail = new Rail(page);
@@ -40,7 +41,7 @@ test.describe('acp-demux tickets', () => {
   }) => {
     agent.tickets.require('sekret');
     await seed(page, agent, {
-      connections: [{ profile: 'v1', backend: 'acp-demux', key: 'sekret' }],
+      connections: [{ profile: 'v1', backend: 'ticket', key: 'sekret' }],
     });
     await page.goto('/');
     const rail = new Rail(page);
@@ -56,7 +57,7 @@ test.describe('acp-demux tickets', () => {
   test('a wrong password is stated as such (401)', async ({ page, agent }) => {
     agent.tickets.require('right-key');
     await seed(page, agent, {
-      connections: [{ profile: 'v2', backend: 'acp-demux', key: 'wrong-password' }],
+      connections: [{ profile: 'v2', backend: 'ticket', key: 'wrong-password' }],
     });
     await page.goto('/');
     const rail = new Rail(page);
@@ -71,7 +72,7 @@ test.describe('acp-demux tickets', () => {
   test('a wrong password in a reconnect cycle is stated, not retried', async ({ page, agent }) => {
     agent.tickets.require('sekret');
     await seed(page, agent, {
-      connections: [{ profile: 'v2', backend: 'acp-demux', key: 'sekret', expanded: true }],
+      connections: [{ profile: 'v2', backend: 'ticket', key: 'sekret', expanded: true }],
     });
     await page.goto('/');
     const rail = new Rail(page);
@@ -101,7 +102,7 @@ test.describe('acp-demux tickets', () => {
   }) => {
     agent.tickets.require('sekret');
     await seed(page, agent, {
-      connections: [{ profile: 'v2', backend: 'acp-demux', key: 'sekret', expanded: true }],
+      connections: [{ profile: 'v2', backend: 'ticket', key: 'sekret', expanded: true }],
     });
     await page.goto('/');
     const rail = new Rail(page);
@@ -159,14 +160,14 @@ test.describe('acp-demux tickets', () => {
     agent.tickets.require('sekret');
     agent.tickets.refuseOrigin();
     await seed(page, agent, {
-      connections: [{ profile: 'v2', backend: 'acp-demux', key: 'sekret' }],
+      connections: [{ profile: 'v2', backend: 'ticket', key: 'sekret' }],
     });
     await page.goto('/');
     const rail = new Rail(page);
     const conn = rail.connection('fake-v2');
     await conn.expand();
     await expect(conn.errorPane).toContainText(
-      'origin is not on the server’s --allow-origin list, or the URL is plain ws://',
+      'the server does not admit this page’s origin, or wants a wss:// URL',
     );
     await settled(page, agent);
     expect(agent.tickets.issued()).toBe(0);
@@ -184,7 +185,7 @@ test.describe('acp-demux tickets', () => {
         {
           profile: 'v2',
           url: agent.url('v2').replace('ws://', 'wss://'),
-          backend: 'acp-demux',
+          backend: 'ticket',
           key: 'sekret',
         },
       ],
@@ -214,7 +215,7 @@ test.describe('acp-demux tickets', () => {
     // indistinguishable from an unreachable server, hence the combined meaning.
     allow.consoleError(/has been blocked by CORS policy/);
     await seed(page, agent, {
-      connections: [{ profile: 'v2', backend: 'acp-demux', key: 'sekret' }],
+      connections: [{ profile: 'v2', backend: 'ticket', key: 'sekret' }],
     });
     await page.goto('/');
     const rail = new Rail(page);
@@ -238,7 +239,7 @@ test.describe('acp-demux tickets', () => {
     // backend that happens to serve a ticket endpoint.
     agent.tickets.silentUpgrade();
     await seed(page, agent, {
-      connections: [{ profile: 'v2', backend: 'acp-demux', key: 'sekret' }],
+      connections: [{ profile: 'v2', backend: 'ticket', key: 'sekret' }],
     });
     // The browser closing the handshake it could not complete.
     allow.socketClose();
@@ -252,11 +253,11 @@ test.describe('acp-demux tickets', () => {
     expect(agent.tickets.redeemed()).toBe(0);
   });
 
-  test('an acp-demux connection without a password is a plain socket', async ({ page, agent }) => {
+  test('a ticket connection without a password is a plain socket', async ({ page, agent }) => {
     // The server wants no key, and the connection has none: no ticket is
     // fetched, and the socket carries no subprotocol.
     await seed(page, agent, {
-      connections: [{ profile: 'v2', backend: 'acp-demux', username: 'ada' }],
+      connections: [{ profile: 'v2', backend: 'ticket', username: 'ada' }],
     });
     await page.goto('/');
     const rail = new Rail(page);
@@ -271,7 +272,7 @@ test.describe('acp-demux tickets', () => {
   }) => {
     agent.tickets.require('sekret');
     await seed(page, agent, {
-      connections: [{ profile: 'v2', backend: 'acp-demux' }],
+      connections: [{ profile: 'v2', backend: 'ticket' }],
     });
     await page.goto('/');
     const rail = new Rail(page);
@@ -292,7 +293,7 @@ test.describe('acp-demux tickets', () => {
     agent.tickets.bearer('the-shared-key');
     await seed(page, agent, {
       connections: [
-        { profile: 'v2', backend: 'acp-demux', auth: 'shared-key', key: 'the-shared-key' },
+        { profile: 'v2', backend: 'ticket', auth: 'shared-key', key: 'the-shared-key' },
       ],
     });
     await page.goto('/');
@@ -309,7 +310,7 @@ test.describe('acp-demux tickets', () => {
   }) => {
     agent.tickets.bearer('right-key');
     await seed(page, agent, {
-      connections: [{ profile: 'v2', backend: 'acp-demux', auth: 'shared-key', key: 'wrong-key' }],
+      connections: [{ profile: 'v2', backend: 'ticket', auth: 'shared-key', key: 'wrong-key' }],
     });
     await page.goto('/');
     const rail = new Rail(page);

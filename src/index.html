@@ -31,8 +31,8 @@
 
       connect-src ws: wss: http: https: - connection URLs are chosen by the
       user at runtime, so origins cannot be listed. ws:/wss: cover the agent
-      sockets; http:/https: cover the acp-demux ticket exchange, whose URL
-      is derived from the same chosen connection URL. The policy therefore
+      sockets; http:/https: cover the ticket exchange, whose URL
+      is derived from the same chosen connection URL (or chosen with it). The policy therefore
       does not limit which agent servers injected code could reach. It only
       keeps that code from running in the first place.
 

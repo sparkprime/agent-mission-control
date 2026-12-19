@@ -134,8 +134,8 @@ test.describe('connections', () => {
     await expect(hints).toContainText('ws://localhost:4099');
     // The single-user-machine caveat travels with the recipes.
     await expect(hints).toContainText('single-user machine');
-    // The recipes are the standard backend's: acp-demux hides them.
-    await connections.dialog.backendSelect.selectOption('acp-demux');
+    // The recipes are the standard backend's: the ticket backend hides them.
+    await connections.dialog.backendSelect.selectOption('ticket');
     await expect(hints).toBeHidden();
     await connections.dialog.backendSelect.selectOption('standard');
     await expect(hints).toBeVisible();
@@ -146,11 +146,11 @@ test.describe('connections', () => {
     const connections = new ConnectionsPage(page);
     await page.goto('/settings');
     await connections.card('fake-v2').editButton.click();
-    await expect(connections.dialog.root).toContainText('Edit connection');
+    await expect(connections.dialog.root).toContainText('Edit ACP Connection');
     // Add and edit show the same panel: the recipes are there for the standard
     // backend — a connection being switched to it may want them.
     await expect(connections.dialog.setupHints).toBeVisible();
-    await connections.dialog.backendSelect.selectOption('acp-demux');
+    await connections.dialog.backendSelect.selectOption('ticket');
     await expect(connections.dialog.setupHints).toBeHidden();
   });
 
@@ -312,21 +312,21 @@ test.describe('connections', () => {
     await settled(page, agent);
   });
 
-  test('the backend select reveals the acp-demux section; the trust link is a wss thing', async ({
+  test('the backend select reveals the ticket section; the trust link is a wss thing', async ({
     page,
   }) => {
     const connections = new ConnectionsPage(page);
     await page.goto('/settings');
     await connections.addButton.click();
-    // Standard is the default and shows no credentials.
+    // Simple is the default and shows no credentials.
     await expect(connections.dialog.backendSelect).toHaveValue('standard');
     await expect(connections.dialog.backendHint).toHaveText(
-      'Standard covers every plain ACP WebSocket endpoint.',
+      'Simple covers every plain ACP WebSocket endpoint.',
     );
     await expect(connections.dialog.usernameField).toBeHidden();
     await expect(connections.dialog.passwordField).toBeHidden();
-    await connections.dialog.backendSelect.selectOption('acp-demux');
-    // The Authentication select decides what the acp-demux section shows;
+    await connections.dialog.backendSelect.selectOption('ticket');
+    // The Authentication select decides what the ticket section shows;
     // None (the default) keeps it empty.
     await expect(connections.dialog.authSelect).toBeVisible();
     await expect(connections.dialog.authSelect).toHaveValue('none');
@@ -337,7 +337,7 @@ test.describe('connections', () => {
     await expect(connections.dialog.passwordField).toBeVisible();
     // The hint states the selected backend only.
     await expect(connections.dialog.backendHint).toHaveText(
-      'acp-demux serves one agent behind any number of sockets, and can require a credential at its ticket endpoint.',
+      "The server accepts the given credential on a special-purpose HTTP endpoint, returning a one-time ticket. This is provided via a WebSocket 'subprotocol'. ACP does not define this exchange; the endpoint and subprotocol are set under Advanced, and start out as acp-demux's.",
     );
     // The trust link: not for a plain ws:// URL...
     await connections.dialog.urlField.fill('ws://127.0.0.1:4097/acp');
@@ -369,7 +369,7 @@ test.describe('connections', () => {
     await expect(connections.dialog.tokenUrlField).toBeHidden();
     await expect(connections.dialog.trustLink).toBeHidden();
     await expect(connections.dialog.backendHint).toHaveText(
-      'Standard covers every plain ACP WebSocket endpoint.',
+      'Simple covers every plain ACP WebSocket endpoint.',
     );
   });
 
@@ -380,7 +380,7 @@ test.describe('connections', () => {
     await page.goto('/settings');
     await connections.addButton.click();
     await connections.dialog.fill('corp agent', 'ws://127.0.0.1:4097/acp');
-    await connections.dialog.backendSelect.selectOption('acp-demux');
+    await connections.dialog.backendSelect.selectOption('ticket');
     await connections.dialog.authSelect.selectOption('token-endpoint');
     // Save waits for a usable token URL; the hint says what is wrong.
     await connections.dialog.tokenUrlField.fill('sso.corp.example/token');
@@ -402,6 +402,7 @@ test.describe('connections', () => {
     const stored = async (): Promise<{
       connections: Array<{
         id: string;
+        name: string;
         auth?: string;
         tokenUrl?: string;
         tokenPath?: string;
@@ -430,14 +431,14 @@ test.describe('connections', () => {
     await expect(connections.dialog.fallbackMinutesField).toHaveValue('90');
   });
 
-  test('an acp-demux connection saves, and the password lives where the consent puts it', async ({
+  test('a ticket connection saves, and the password lives where the consent puts it', async ({
     page,
   }) => {
     const connections = new ConnectionsPage(page);
     await page.goto('/settings');
     await connections.addButton.click();
     await connections.dialog.fill('keyed agent', 'ws://127.0.0.1:4097/acp');
-    await connections.dialog.backendSelect.selectOption('acp-demux');
+    await connections.dialog.backendSelect.selectOption('ticket');
     await connections.dialog.authSelect.selectOption('basic');
     await connections.dialog.usernameField.fill('ada');
     await connections.dialog.passwordField.fill('sekret');
@@ -463,7 +464,7 @@ test.describe('connections', () => {
       );
 
     const saved = (await stored()).connections.find((c) => c.name === 'keyed agent');
-    expect(saved?.backend).toBe('acp-demux');
+    expect(saved?.backend).toBe('ticket');
     expect(saved?.auth).toBe('basic');
     expect(saved?.username).toBe('ada');
     expect(saved?.key).toBe('');
@@ -472,7 +473,7 @@ test.describe('connections', () => {
     // The edit dialog prefills what this tab knows, and the checkbox reflects
     // where the password lives.
     await connections.card('keyed agent').editButton.click();
-    await expect(connections.dialog.backendSelect).toHaveValue('acp-demux');
+    await expect(connections.dialog.backendSelect).toHaveValue('ticket');
     await expect(connections.dialog.usernameField).toHaveValue('ada');
     await expect(connections.dialog.passwordField).toHaveValue('sekret');
     await expect(connections.dialog.rememberPasswordCheckbox).not.toBeChecked();
@@ -487,6 +488,44 @@ test.describe('connections', () => {
     expect(await sessionKeys()).toEqual({});
   });
 
+  test('the password and key fields show their text on request, and start hidden every time', async ({
+    page,
+    agent,
+  }) => {
+    agent.tickets.require('sekret');
+    await seed(page, agent, {
+      connections: [{ profile: 'v2', backend: 'ticket', key: 'sekret' }],
+    });
+    const connections = new ConnectionsPage(page);
+    const { dialog } = connections;
+    await page.goto('/settings');
+    await connections.card('fake-v2').editButton.click();
+    // The seeded key is a Basic password: hidden, and the eye shows it.
+    await expect(dialog.passwordField).toHaveAttribute('type', 'password');
+    await expect(dialog.revealButton).toHaveAccessibleName('Show password');
+    await dialog.revealButton.click();
+    await expect(dialog.passwordField).toHaveAttribute('type', 'text');
+    await expect(dialog.passwordField).toHaveValue('sekret');
+    await expect(dialog.revealButton).toHaveAccessibleName('Hide password');
+    await dialog.revealButton.click();
+    await expect(dialog.passwordField).toHaveAttribute('type', 'password');
+
+    // Revealed, then another credential: that secret starts hidden.
+    await dialog.revealButton.click();
+    await dialog.authSelect.selectOption('shared-key');
+    await expect(dialog.keyField).toHaveAttribute('type', 'password');
+    await expect(dialog.revealButton).toHaveAccessibleName('Show key');
+    await dialog.keyField.fill('tok-123');
+    await dialog.revealButton.click();
+    await expect(dialog.keyField).toHaveAttribute('type', 'text');
+    await expect(dialog.keyField).toHaveValue('tok-123');
+
+    // Typing in the revealed field edits the same value, and a new opening starts hidden.
+    await dialog.cancel.click();
+    await connections.card('fake-v2').editButton.click();
+    await expect(dialog.passwordField).toHaveAttribute('type', 'password');
+  });
+
   test('a shared-key connection saves, and the key lives where the consent puts it', async ({
     page,
   }) => {
@@ -494,7 +533,7 @@ test.describe('connections', () => {
     await page.goto('/settings');
     await connections.addButton.click();
     await connections.dialog.fill('bearer agent', 'ws://127.0.0.1:4097/acp');
-    await connections.dialog.backendSelect.selectOption('acp-demux');
+    await connections.dialog.backendSelect.selectOption('ticket');
     await connections.dialog.authSelect.selectOption('shared-key');
     await connections.dialog.keyField.fill('tok-123');
     // Without the consent the key stays out of the shared document: this
@@ -550,7 +589,7 @@ test.describe('connections', () => {
     await conn.actionsButton.click();
     await menu(page).item('Edit…').click();
     const connections = new ConnectionsPage(page);
-    await expect(connections.dialog.root).toContainText('Edit connection');
+    await expect(connections.dialog.root).toContainText('Edit ACP Connection');
     // The dialog is the named connection's, and the fragment is consumed:
     // the URL says /settings, and a reload does not reopen the dialog.
     await expect(connections.dialog.nameField).toHaveValue('fake-v2');

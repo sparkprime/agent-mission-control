@@ -18,7 +18,7 @@ test.describe('token endpoint authentication', () => {
       connections: [
         {
           profile: 'v2',
-          backend: 'acp-demux',
+          backend: 'ticket',
           auth: 'token-endpoint',
           tokenUrl: agent.tokenUrl('v2'),
         },
@@ -54,7 +54,7 @@ test.describe('token endpoint authentication', () => {
       connections: [
         {
           profile: 'v2',
-          backend: 'acp-demux',
+          backend: 'ticket',
           auth: 'token-endpoint',
           tokenUrl: agent.tokenUrl('v2'),
         },
@@ -89,7 +89,7 @@ test.describe('token endpoint authentication', () => {
       connections: [
         {
           profile: 'v2',
-          backend: 'acp-demux',
+          backend: 'ticket',
           auth: 'token-endpoint',
           tokenUrl: agent.tokenUrl('v2'),
         },
@@ -113,7 +113,7 @@ test.describe('token endpoint authentication', () => {
       connections: [
         {
           profile: 'v2',
-          backend: 'acp-demux',
+          backend: 'ticket',
           auth: 'token-endpoint',
           tokenUrl: agent.tokenUrl('v2'),
         },
@@ -139,7 +139,7 @@ test.describe('token endpoint authentication', () => {
       connections: [
         {
           profile: 'v2',
-          backend: 'acp-demux',
+          backend: 'ticket',
           auth: 'token-endpoint',
           tokenUrl: agent.tokenUrl('v2'),
         },
@@ -164,7 +164,7 @@ test.describe('token endpoint authentication', () => {
       connections: [
         {
           profile: 'v2',
-          backend: 'acp-demux',
+          backend: 'ticket',
           auth: 'token-endpoint',
           tokenUrl: agent.tokenUrl('v2').replace('http://', 'https://'),
         },
@@ -188,7 +188,7 @@ test.describe('token endpoint authentication', () => {
       connections: [
         {
           profile: 'v2',
-          backend: 'acp-demux',
+          backend: 'ticket',
           auth: 'token-endpoint',
           tokenUrl: agent.tokenUrl('v2'),
         },
@@ -220,7 +220,7 @@ test.describe('token endpoint authentication', () => {
       connections: [
         {
           profile: 'v2',
-          backend: 'acp-demux',
+          backend: 'ticket',
           auth: 'token-endpoint',
           tokenUrl: agent.tokenUrl('v2'),
         },
@@ -250,7 +250,7 @@ test.describe('token endpoint authentication', () => {
       connections: [
         {
           profile: 'v2',
-          backend: 'acp-demux',
+          backend: 'ticket',
           auth: 'token-endpoint',
           tokenUrl: agent.tokenUrl('v2'),
           fallbackMinutes: 1,
@@ -280,7 +280,7 @@ test.describe('token endpoint authentication', () => {
       connections: [
         {
           profile: 'v2',
-          backend: 'acp-demux',
+          backend: 'ticket',
           auth: 'token-endpoint',
           tokenUrl: agent.tokenUrl('v2'),
           tokenPath: 'data.accessToken',

@@ -22,8 +22,9 @@
  * The lifetime comes from the answer (`expires_in`, or a configured JSON
  * path), else from the token's own JWT `exp`, else the configured fallback.
  * `forgetMintedToken` drops the entry — the ticket exchange's remedy for a
- * token the server rejected (`acp-demux-transport.ts`).
+ * token the server rejected (`ticket-transport.ts`).
  */
+import { readJsonPath } from './json-path';
 
 /** Where a browser-sign-in token comes from, and how to read its answer. */
 export interface TokenEndpointConfig {
@@ -185,17 +186,4 @@ function base64UrlBytes(value: string): Uint8Array {
   const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
   const bytes = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
   return Uint8Array.from(bytes, (ch) => ch.charCodeAt(0));
-}
-
-/**
- * The value at a dotted path through the answer's plain objects
- * (`data.accessToken`); undefined when the path leaves the body.
- */
-function readJsonPath(body: unknown, path: string): unknown {
-  let current: unknown = body;
-  for (const key of path.split('.')) {
-    if (!current || typeof current !== 'object' || Array.isArray(current)) return undefined;
-    current = (current as Record<string, unknown>)[key];
-  }
-  return current;
 }

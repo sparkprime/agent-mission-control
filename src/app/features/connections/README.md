@@ -22,21 +22,25 @@ There is no login flow. If connecting fails with an authentication error from an
 
 The dialog's Backend select decides how the URL is reached:
 
-- **Standard ACP WebSocket** — the default: a plain socket, no subprotocol. Covers every `websocketd`-style backend; the dialog's websocketd recipes show only for it.
-- **acp-demux** — a server that keeps one agent behind any number of sockets and can demand a credential at its ticket endpoint. It reveals the Authentication select and the *open the server's page* link. Tickets are not standard ACP, so the type is explicit rather than guessed: against a standard backend the ticketed handshake fails.
+- **Simple WebSocket** — the default: a plain socket, no subprotocol. Covers every `websocketd`-style backend; the dialog's websocketd recipes show only for it.
+- **Ticketed WebSocket** — a server that can demand a credential at a ticket endpoint and takes the resulting one-time ticket as a WebSocket subprotocol. It reveals the Authentication select and the *open the server's page* link. Tickets are not standard ACP, so the type is explicit rather than guessed: against a standard backend the ticketed handshake fails. The names of the exchange are settings, not assumptions about a product (`docs/decisions/ticket-exchange.md`); a new connection starts with [acp-demux](https://github.com/sparkprime/acp-demux)'s.
 
-### acp-demux authentication
+### Ticket authentication
 
-The Authentication select picks the credential a connection presents. A browser cannot put a header on a WebSocket, so whichever is chosen travels by `fetch` — which can send any header — to the server's `/ticket`, exchanged there for a one-time ticket the socket presents as the `acp-ticket.*` subprotocol. The ticket URL is derived from the connection URL, so there is nothing extra to configure.
+The Authentication select picks the credential a connection presents. A browser cannot put a header on a WebSocket, so whichever is chosen travels by `fetch` — which can send any header — to the ticket endpoint, exchanged there for a one-time ticket the socket presents as a subprotocol. The ticket URL is derived from the connection URL, so with a server that uses acp-demux's names there is nothing to change.
+
+The **Advanced** section, there once a credential is chosen, holds the exchange's names: the **ticket endpoint** (a path added to the connection URL's, a whole `http(s)` URL, or empty for the connection's own path), the **ticket JSON path** (required) and the **subprotocol prefix** (empty offers the bare ticket). They start as acp-demux's `/ticket`, `ticket` and `acp-ticket.`, in the fields and editable, and are stored as they stand whatever the authentication. A token endpoint's own paths (below) share the same section. Save waits for a usable endpoint, a JSON path and a prefix made of subprotocol characters.
 
 - **None** — a plain socket, no exchange. A server that wants a credential refuses it at the handshake.
-- **HTTP Basic** — the username and password fields. The dialog's "password" is the server's shared key (`--key-file` / `ACP_DEMUX_KEY` in the server's own words): the word users know for the pair. Both fields are optional, and a connection without a password opens the plain socket of None, whatever the backend type.
+- **HTTP Basic** — the username and password fields. The dialog's "password" is the server's shared key: the word users know for the pair. Both fields are optional, and a connection without a password opens the plain socket of None, whatever the backend type.
 - **Shared key (Bearer)** — one field: the key, sent whole as the Bearer credential. For an authenticator that validates a static token instead of a Basic pair — the same exchange, a differently framed secret.
-- **Token endpoint (browser sign-in)** — a URL whose answer carries a bearer token (`docs/decisions/token-endpoint-auth.md`). The browser signs in to it by its own means — Kerberos via the OS, a client certificate, an existing session — and without interaction: a login page cannot be answered inside a `fetch`, so an endpoint that wants one is stated as a failure, not prompted for. The answer's token is read at the OAuth paths by default; the collapsed Advanced section holds a token path, a lifetime path and a fallback lifetime for minters that answer in a shape of their own.
+- **Token endpoint (browser sign-in)** — a URL whose answer carries a bearer token (`docs/decisions/token-endpoint-auth.md`). The browser signs in to it by its own means — Kerberos via the OS, a client certificate, an existing session — and without interaction: a login page cannot be answered inside a `fetch`, so an endpoint that wants one is stated as a failure, not prompted for. The answer's token is read at the OAuth paths by default; the Advanced section holds a token path, a lifetime path and a fallback lifetime for minters that answer in a shape of their own.
 
 The token is held in the tab's memory for the lifetime the answer stated, one entry per endpoint URL shared by every connection that mints from it, and re-minted silently afterwards — so a reload costs one request, not a re-login. A token the ticket endpoint rejects is re-minted once (a rotation this browser may have missed); a second rejection is stated.
 
-The failures of the exchange state their meanings in the error text — unreachable, wrong credentials, refused origin, wrong backend, and the mint's own unreachable, refused and no-token — the meanings come from `core/acp/transport/acp-demux-transport.ts`.
+The failures of the exchange state their meanings in the error text — unreachable, wrong credentials, refused origin, wrong backend, and the mint's own unreachable, refused and no-token — the meanings come from `core/acp/transport/ticket-transport.ts`.
+
+The password and key fields have an eye button that shows their text; every opening of the dialog, and every change of authentication, starts them hidden.
 
 A typed secret — the Basic password, the shared key — is gated by its section's *remember* checkbox: the consent that stores it in the shared document; without it, it lives in this tab's session storage and a new tab asks for it again (`docs/decisions/key-storage.md`). A minted token is a secret too, and is never stored at all: the endpoint re-mints it silently, so there is nothing to remember (`core/acp/transport/token-endpoint.ts`).
 

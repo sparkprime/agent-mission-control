@@ -2,8 +2,9 @@
 
 ## Context
 
-An acp-demux server can demand a credential at its ticket exchange, and its
-authenticator is injectable: whatever validates a header fits. HTTP Basic
+A server with a ticket exchange (`docs/decisions/ticket-exchange.md`) can demand a
+credential there, and its authenticator is typically injectable: whatever
+validates a header fits. HTTP Basic
 with the server's own shared key is one option; a corporate deployment
 usually has another — an endpoint that answers a browser-authenticated
 request (Kerberos via the OS, a client certificate, an existing session)
@@ -15,7 +16,7 @@ thing the app can add is knowing where to ask and what to read.
 ## Decision
 
 Beside the typed credentials — a Basic pair, or a shared key presented whole
-as the Bearer credential — the acp-demux connection has a third way to
+as the Bearer credential — the ticket connection has a third way to
 authenticate: a **token endpoint**. The connection stores the endpoint's URL
 and how to read its answer — the OAuth paths by default, with overrides in
 the dialog's Advanced section for a minter that answers in a shape of its own

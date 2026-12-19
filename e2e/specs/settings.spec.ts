@@ -412,7 +412,7 @@ test.describe('settings and persistence', () => {
     await page2.goto('/settings');
     // The dialog reads the connection...
     await connections.card('fake-v2').editButton.click();
-    await expect(connections.dialog.root).toContainText('Edit connection');
+    await expect(connections.dialog.root).toContainText('Edit ACP Connection');
     // ...the other tab removes it while the dialog is open. The removal
     // closes this tab's socket for the connection too.
     allow.socketClose();

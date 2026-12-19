@@ -1,8 +1,8 @@
-# Where the acp-demux key lives
+# Where the ticket key lives
 
 ## Context
 
-An [acp-demux](https://github.com/sparkprime/acp-demux) server can require a typed credential: a Basic password (the server's own shared key, `--key-file` / `ACP_DEMUX_KEY`) or a static token presented as Bearer. A browser cannot put an `Authorization` header on a WebSocket, so either travels by a `POST /ticket` fetch that can (`core/acp/transport/acp-demux-transport.ts`), and the connection needs it again on every reconnect — reload, wake, backoff — which this app does often by design.
+A server with a ticket exchange (`docs/decisions/ticket-exchange.md`; [acp-demux](https://github.com/sparkprime/acp-demux) is one) can require a typed credential: a Basic password (the server's own shared key) or a static token presented as Bearer. A browser cannot put an `Authorization` header on a WebSocket, so either travels by a `POST` to the ticket endpoint, which `fetch` can make (`core/acp/transport/ticket-transport.ts`), and the connection needs it again on every reconnect — reload, wake, backoff — which this app does often by design.
 
 Two places can hold it between page loads:
 

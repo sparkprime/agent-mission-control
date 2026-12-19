@@ -80,7 +80,12 @@ export class ConnectionDialog {
     return this.root.getByRole('checkbox', { name: /Remember the key/ });
   }
 
-  /** The "open the server's page" link (wss:// URLs, acp-demux backend). */
+  /** The eye button of the password or key field: "Show password", "Hide key", … */
+  get revealButton(): Locator {
+    return this.root.getByRole('button', { name: /^(Show|Hide) (password|key)$/ });
+  }
+
+  /** The "open the server's page" link (wss:// URLs, ticket backend). */
   get trustLink(): Locator {
     return this.root.getByRole('link', { name: /Open the server's page/ });
   }
@@ -93,7 +98,7 @@ export class ConnectionDialog {
     return this.root.locator('label.field', { hasText: 'Token URL' }).locator('.hint.danger-text');
   }
 
-  /** The collapsed Advanced section of the token endpoint auth. */
+  /** The collapsed Advanced section: the ticket exchange's names, and the token endpoint's paths. */
   get advanced(): Locator {
     return this.root.locator('details.advanced');
   }
@@ -102,6 +107,20 @@ export class ConnectionDialog {
   async openAdvanced(): Promise<void> {
     const open = await this.advanced.evaluate((el) => (el as HTMLDetailsElement).open);
     if (!open) await this.advanced.locator('summary').click();
+  }
+
+  // The labels swallow their hints, and the Authentication hints say "ticket
+  // endpoint": anchored, so only the field's own label matches.
+  get ticketEndpointField(): Locator {
+    return this.root.getByLabel(/^Ticket endpoint/);
+  }
+
+  get ticketJsonPathField(): Locator {
+    return this.root.getByLabel(/^Ticket JSON path/);
+  }
+
+  get subprotocolField(): Locator {
+    return this.root.getByLabel(/^Subprotocol prefix/);
   }
 
   get tokenPathField(): Locator {

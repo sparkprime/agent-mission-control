@@ -19,7 +19,7 @@ import {
   type AgentOracleKind,
 } from './wire';
 import { rawToText, wsRawTransport } from './ws-transport';
-import { TICKET_SUBPROTOCOL } from '../../src/app/core/acp/transport/acp-demux-transport';
+import { DEFAULT_TICKET_EXCHANGE } from '../../src/app/core/acp/transport/ticket-transport';
 
 /**
  * The fake agent server: one `http.Server` + `ws` upgrade on port 0 inside the
@@ -61,13 +61,15 @@ export interface AgentLogApi {
 }
 
 /**
- * The acp-demux ticket exchange, mirroring the real server's rules: a
+ * A ticket exchange, mirroring acp-demux's rules: a
  * `POST <profile-path>/ticket` with the key as HTTP Basic buys a single-use,
  * 15-second ticket, which an upgrade must present as the `acp-ticket.<value>`
  * subprotocol — and which the server echoes, without which a browser fails
  * the handshake. The username is ignored, as the real server's default does.
- * The state is one book for the whole server (the real server has one agent
- * behind one path), reset with the server.
+ * The names are acp-demux's until `rename` changes them, as another server
+ * speaking the same exchange would. The state is one book for the whole
+ * server (the real server has one agent behind one path), reset with the
+ * server.
  */
 export interface TicketsApi {
   /** Require this key for the ticket endpoint and a ticketed upgrade. */
@@ -82,8 +84,14 @@ export interface TicketsApi {
   bearerMinted(): void;
   /** The ticket endpoint answers 403 (origin not allowed). */
   refuseOrigin(): void;
-  /** Issue tickets but never echo the subprotocol: a backend that is not acp-demux. */
+  /** Issue tickets but never echo the subprotocol: a backend that does not speak the exchange. */
   silentUpgrade(): void;
+  /**
+   * Speak the exchange under other names: the endpoint's path under the
+   * profile's, the dotted path of the ticket in the JSON answer, and the
+   * subprotocol prefix. Any left out keeps acp-demux's.
+   */
+  rename(names: { endpoint?: string; field?: string; subprotocol?: string }): void;
   /** Tickets issued so far. */
   issued(): number;
   /** Tickets redeemed by an upgrade so far. */
@@ -171,15 +179,38 @@ function profileOf(req: IncomingMessage): Profile | null {
   }
 }
 
-/** The profile a ticket request's path (`/<profile>/ticket`) selects, or null. */
-function ticketProfileOf(req: IncomingMessage): Profile | null {
+/** The profile a ticket request's path (`/<profile>/<endpoint>`) selects, or null. */
+function ticketProfileOf(req: IncomingMessage, endpoint: string): Profile | null {
   try {
-    const match = /^\/([^/]+)\/ticket$/.exec(new URL(req.url ?? '/', 'http://e2e').pathname);
-    const profile = match?.[1] as Profile | undefined;
-    return profile && PROFILES.includes(profile) ? profile : null;
+    const [, profile, ...rest] = new URL(req.url ?? '/', 'http://e2e').pathname.split('/');
+    if (rest.join('/') !== endpoint) return null;
+    return PROFILES.includes(profile as Profile) ? (profile as Profile) : null;
   } catch {
     return null;
   }
+}
+
+/** A JSON answer carrying `ticket` at a dotted path: `data.id` is `{ data: { id: ticket } }`. */
+function ticketAnswer(field: string, ticket: string): Record<string, unknown> {
+  const nested = field
+    .split('.')
+    .reduceRight<unknown>((inner, key) => ({ [key]: inner }), ticket) as Record<string, unknown>;
+  return { ...nested, expiresIn: 15 };
+}
+
+/** The names a ticket exchange is spoken under; acp-demux's by default. */
+interface TicketNames {
+  endpoint: string;
+  field: string;
+  subprotocol: string;
+}
+
+function defaultTicketNames(): TicketNames {
+  return {
+    endpoint: 'ticket',
+    field: 'ticket',
+    subprotocol: DEFAULT_TICKET_EXCHANGE.ticketSubprotocol,
+  };
 }
 
 /** The profile a mint request's path (`/<profile>/token`) selects, or null. */
@@ -219,15 +250,15 @@ export class FakeAgentServer {
   /**
    * Echoes a redeemed ticket's subprotocol, as the real server does, so a
    * browser's handshake completes. Off (`tickets.silentUpgrade()`) it models a
-   * backend that is not acp-demux: the ticket is issued but the handshake
-   * does not echo it.
+   * backend that does not speak the exchange: the ticket is issued but the
+   * handshake does not echo it.
    */
   private readonly wss = new WebSocketServer({
     noServer: true,
     handleProtocols: (protocols) => {
       if (!this.echoTickets) return false;
       for (const protocol of protocols) {
-        if (protocol.startsWith(TICKET_SUBPROTOCOL)) return protocol;
+        if (protocol.startsWith(this.ticketNames.subprotocol)) return protocol;
       }
       return false;
     },
@@ -248,6 +279,8 @@ export class FakeAgentServer {
   private mintedTokens = new Set<string>();
   private refuseTicketOrigin = false;
   private echoTickets = true;
+  /** The names the exchange is spoken under (`tickets.rename`). */
+  private ticketNames: TicketNames = defaultTicketNames();
   /** POSTs to the ticket endpoint so far, whatever they answered. */
   private ticketAttempts = 0;
   /** The token minter; null until a test configures it (`tokens`). */
@@ -273,7 +306,7 @@ export class FakeAgentServer {
 
   /** The plain-HTTP half of the server: the ticket endpoint, the minter, 404 otherwise. */
   private onHttpRequest(req: IncomingMessage, res: http.ServerResponse): void {
-    const profile = ticketProfileOf(req);
+    const profile = ticketProfileOf(req, this.ticketNames.endpoint);
     if (profile && this.ticketed()) {
       this.onTicketRequest(req, res, profile);
       return;
@@ -291,7 +324,7 @@ export class FakeAgentServer {
     return this.ticketKey !== null || this.ticketBearer !== null || this.acceptMintedTokens;
   }
 
-  /** `POST <profile-path>/ticket`: CORS, then the Basic key, then one ticket. */
+  /** `POST <profile-path>/<endpoint>`: CORS, then the credential, then one ticket. */
   private onTicketRequest(req: IncomingMessage, res: http.ServerResponse, profile: Profile): void {
     this.cors(req, res);
     if (req.method === 'OPTIONS') {
@@ -318,7 +351,7 @@ export class FakeAgentServer {
     }
     const ticket = this.book.issue(profile);
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ticket, expiresIn: 15 }));
+    res.end(JSON.stringify(ticketAnswer(this.ticketNames.field, ticket)));
   }
 
   /**
@@ -431,12 +464,14 @@ export class FakeAgentServer {
   /** Redeem the ticket an upgrade presents as its subprotocol. */
   private redeemUpgradeTicket(req: IncomingMessage, profile: Profile): boolean {
     const offered = subprotocolsOf(req);
-    const entry = offered.find((protocol) => protocol.startsWith(TICKET_SUBPROTOCOL));
+    const prefix = this.ticketNames.subprotocol;
+    const entry = offered.find((protocol) => protocol.startsWith(prefix));
     if (!entry) return false;
-    // `silentUpgrade`: a backend that is not acp-demux does not look at
-    // the subprotocol at all — the upgrade is accepted, the ticket unconsumed.
+    // `silentUpgrade`: a backend that does not speak the exchange does not
+    // look at the subprotocol at all — the upgrade is accepted, the ticket
+    // unconsumed.
     if (!this.echoTickets) return true;
-    return this.book.redeem(profile, entry.slice(TICKET_SUBPROTOCOL.length));
+    return this.book.redeem(profile, entry.slice(prefix.length));
   }
 
   static async start(): Promise<FakeAgentServer> {
@@ -552,7 +587,7 @@ export class FakeAgentServer {
     },
   };
 
-  /** The acp-demux ticket exchange: `require` or `bearer` turns it on (see `TicketsApi`). */
+  /** The ticket exchange: `require` or `bearer` turns it on (see `TicketsApi`). */
   readonly tickets: TicketsApi = {
     require: (key) => {
       this.ticketKey = key;
@@ -568,6 +603,9 @@ export class FakeAgentServer {
     },
     silentUpgrade: () => {
       this.echoTickets = false;
+    },
+    rename: (names) => {
+      this.ticketNames = { ...defaultTicketNames(), ...names };
     },
     issued: () => this.book.issued,
     redeemed: () => this.book.redeemed,
@@ -743,6 +781,7 @@ export class FakeAgentServer {
     this.mintedTokens.clear();
     this.refuseTicketOrigin = false;
     this.echoTickets = true;
+    this.ticketNames = defaultTicketNames();
     this.ticketAttempts = 0;
     this.mint = null;
     this.book.reset();

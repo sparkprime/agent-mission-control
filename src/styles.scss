@@ -309,9 +309,11 @@ label.field > .label-text {
   color: var(--text);
 }
 label.field .hint {
+  display: block;
   color: var(--text-muted);
   font-size: 12px;
-  margin-top: var(--pad-xs);
+  line-height: 1.45;
+  margin-top: var(--pad-sm);
 }
 
 /* ---- misc primitives ---- */

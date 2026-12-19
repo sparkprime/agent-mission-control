@@ -15,7 +15,13 @@ import { A11yModule } from '@angular/cdk/a11y';
 import { Icon } from '../../ui/icon';
 import { MenuService } from '../../ui/menu';
 import { isInsecureNonLoopback, isValidConnectionUrl } from '../../core/acp/transport/ws-transport';
-import { certificateTrustUrl, transportOpener } from '../../core/acp/transport/acp-demux-transport';
+import {
+  DEFAULT_TICKET_EXCHANGE,
+  certificateTrustUrl,
+  isValidTicketEndpoint,
+  isValidTicketSubprotocol,
+  transportOpener,
+} from '../../core/acp/transport/ticket-transport';
 import { isValidTokenUrl } from '../../core/acp/transport/token-endpoint';
 import { negotiate } from '../../core/acp/protocol/negotiate';
 import type { AgentCapabilities, AuthMethod } from '../../core/acp/model/types';
@@ -39,7 +45,7 @@ interface TestResult {
 
 /**
  * What the connections dialog edits: one connection config, plus where the
- * acp-demux key of that config lives. A key saved with its section's
+ * ticket key of that config lives. A key saved with its section's
  * *remember* consent goes into the shared document; without it, this tab keeps the
  * key in its session storage and a new tab starts without it
  * (`docs/decisions/key-storage.md`).
@@ -56,7 +62,7 @@ interface ConnectionDraft {
   enabled: boolean;
   order: number;
   backend: BackendType;
-  /** Which acp-demux credential the connection presents; `none` opens a plain socket. */
+  /** Which ticket credential the connection presents; `none` opens a plain socket. */
   auth: AuthType;
   /** The HTTP Basic username (`basic` only). */
   username: string;
@@ -64,6 +70,12 @@ interface ConnectionDraft {
   key: string;
   /** The consent that stores the key in the shared document. */
   rememberKey: boolean;
+  /** The ticket endpoint: a path, a whole `http(s)` URL, or empty for the connection's own path. */
+  ticketEndpoint: string;
+  /** The JSON path of the ticket in the endpoint's answer. */
+  ticketJsonPath: string;
+  /** What the ticket is appended to, to make the subprotocol offered; empty offers the bare ticket. */
+  ticketSubprotocol: string;
   /** The URL whose answer carries the token (auth `token-endpoint`). */
   tokenUrl: string;
   /** The JSON path of the token in the answer; '' is OAuth's `access_token`. */
@@ -311,7 +323,9 @@ class CapabilityMatrix {
           cdkTrapFocusAutoCapture
         >
           <div class="dialog-head">
-            <span class="dialog-title">{{ draft.id ? 'Edit connection' : 'Add connection' }}</span>
+            <span class="dialog-title">{{
+              draft.id ? 'Edit ACP Connection' : 'Add ACP Connection'
+            }}</span>
             <button type="button" class="icon-btn" (click)="editing.set(null)" aria-label="Close">
               <app-icon name="x" [size]="14" />
             </button>
@@ -348,23 +362,25 @@ class CapabilityMatrix {
               <span class="label-text">Backend</span>
               <select class="input" (change)="patchDraft({ backend: $any($event.target).value })">
                 <option value="standard" [selected]="draft.backend === 'standard'">
-                  Standard ACP WebSocket
+                  Simple WebSocket
                 </option>
-                <option value="acp-demux" [selected]="draft.backend === 'acp-demux'">
-                  acp-demux
+                <option value="ticket" [selected]="draft.backend === 'ticket'">
+                  Ticketed WebSocket
                 </option>
               </select>
               @if (draft.backend === 'standard') {
-                <span class="hint"> Standard covers every plain ACP WebSocket endpoint. </span>
+                <span class="hint"> Simple covers every plain ACP WebSocket endpoint. </span>
               }
-              @if (draft.backend === 'acp-demux') {
+              @if (draft.backend === 'ticket') {
                 <span class="hint">
-                  acp-demux serves one agent behind any number of sockets, and can require a
-                  credential at its ticket endpoint.
+                  The server accepts the given credential on a special-purpose HTTP endpoint,
+                  returning a one-time ticket. This is provided via a WebSocket 'subprotocol'. ACP
+                  does not define this exchange; the endpoint and subprotocol are set under
+                  Advanced, and start out as acp-demux's.
                 </span>
               }
             </label>
-            @if (draft.backend === 'acp-demux') {
+            @if (draft.backend === 'ticket') {
               <label class="field">
                 <span class="label-text">Authentication</span>
                 <select class="input" (change)="patchDraft({ auth: $any($event.target).value })">
@@ -384,12 +400,12 @@ class CapabilityMatrix {
                   </span>
                 } @else if (draft.auth === 'basic') {
                   <span class="hint">
-                    The username and password are sent as HTTP Basic to the server's /ticket
+                    The username and password are sent as HTTP Basic to the server's ticket
                     endpoint, and answered with a one-time ticket.
                   </span>
                 } @else if (draft.auth === 'shared-key') {
                   <span class="hint">
-                    The key is sent whole as the Bearer credential to the server's /ticket endpoint:
+                    The key is sent whole as the Bearer credential to the server's ticket endpoint:
                     a static token, not one minted from an endpoint.
                   </span>
                 } @else {
@@ -413,15 +429,26 @@ class CapabilityMatrix {
                   <span class="hint">Both fields are optional.</span>
                 </label>
                 <label class="field">
-                  <span class="label-text">Password</span>
-                  <input
-                    class="input"
-                    type="password"
-                    autocomplete="off"
-                    [value]="draft.key"
-                    (input)="patchDraft({ key: $any($event.target).value })"
-                    placeholder="optional"
-                  />
+                  <span class="label-text" id="secret-label">Password</span>
+                  <span class="secret">
+                    <input
+                      class="input"
+                      [type]="showSecret() ? 'text' : 'password'"
+                      aria-labelledby="secret-label"
+                      autocomplete="off"
+                      [value]="draft.key"
+                      (input)="patchDraft({ key: $any($event.target).value })"
+                      placeholder="optional"
+                    />
+                    <button
+                      type="button"
+                      class="icon-btn reveal"
+                      [attr.aria-label]="showSecret() ? 'Hide password' : 'Show password'"
+                      (click)="showSecret.set(!showSecret())"
+                    >
+                      <app-icon [name]="showSecret() ? 'eyeOff' : 'eye'" [size]="14" />
+                    </button>
+                  </span>
                 </label>
                 <label class="row">
                   <input
@@ -434,15 +461,26 @@ class CapabilityMatrix {
               }
               @if (draft.auth === 'shared-key') {
                 <label class="field">
-                  <span class="label-text">Key</span>
-                  <input
-                    class="input"
-                    type="password"
-                    autocomplete="off"
-                    [value]="draft.key"
-                    (input)="patchDraft({ key: $any($event.target).value })"
-                    placeholder="the server's token"
-                  />
+                  <span class="label-text" id="secret-label">Key</span>
+                  <span class="secret">
+                    <input
+                      class="input"
+                      [type]="showSecret() ? 'text' : 'password'"
+                      aria-labelledby="secret-label"
+                      autocomplete="off"
+                      [value]="draft.key"
+                      (input)="patchDraft({ key: $any($event.target).value })"
+                      placeholder="the server's token"
+                    />
+                    <button
+                      type="button"
+                      class="icon-btn reveal"
+                      [attr.aria-label]="showSecret() ? 'Hide key' : 'Show key'"
+                      (click)="showSecret.set(!showSecret())"
+                    >
+                      <app-icon [name]="showSecret() ? 'eyeOff' : 'eye'" [size]="14" />
+                    </button>
+                  </span>
                 </label>
                 <label class="row">
                   <input
@@ -466,43 +504,96 @@ class CapabilityMatrix {
                     <span class="hint danger-text">Must be an http:// or https:// URL.</span>
                   }
                 </label>
+              }
+              @if (draft.auth !== 'none') {
                 <details class="advanced">
                   <summary>Advanced</summary>
                   <label class="field">
-                    <span class="label-text">Token JSON path</span>
+                    <span class="label-text">Ticket endpoint</span>
                     <input
                       class="input mono"
-                      [value]="draft.tokenPath"
-                      (input)="patchDraft({ tokenPath: $any($event.target).value })"
-                      placeholder="access_token"
+                      [value]="draft.ticketEndpoint"
+                      (input)="patchDraft({ ticketEndpoint: $any($event.target).value })"
                     />
+                    @if (!validTicketEndpoint(draft.ticketEndpoint)) {
+                      <span class="hint danger-text">
+                        Must be a path, or a whole http:// or https:// address.
+                      </span>
+                    } @else {
+                      <span class="hint">
+                        A path added to the connection's, a whole http(s) address, or empty for the
+                        connection's own path. The credential is POSTed here.
+                      </span>
+                    }
                   </label>
                   <label class="field">
-                    <span class="label-text">Lifetime JSON path</span>
+                    <span class="label-text">Ticket JSON path</span>
                     <input
                       class="input mono"
-                      [value]="draft.expiresInPath"
-                      (input)="patchDraft({ expiresInPath: $any($event.target).value })"
-                      placeholder="expires_in"
+                      [value]="draft.ticketJsonPath"
+                      (input)="patchDraft({ ticketJsonPath: $any($event.target).value })"
                     />
-                    <span class="hint">
-                      Seconds. A token whose answer states none is held for its own JWT expiry, then
-                      for the fallback lifetime below.
-                    </span>
+                    @if (!draft.ticketJsonPath.trim()) {
+                      <span class="hint danger-text">Required.</span>
+                    } @else {
+                      <span class="hint">Where the endpoint's JSON answer carries the ticket.</span>
+                    }
                   </label>
                   <label class="field">
-                    <span class="label-text">Fallback lifetime (minutes)</span>
+                    <span class="label-text">Subprotocol prefix</span>
                     <input
-                      class="input"
-                      type="number"
-                      min="1"
-                      [value]="fallbackValue()"
-                      (input)="
-                        patchDraft({ fallbackMinutes: numberOrNull($any($event.target).value) })
-                      "
-                      placeholder="60"
+                      class="input mono"
+                      [value]="draft.ticketSubprotocol"
+                      (input)="patchDraft({ ticketSubprotocol: $any($event.target).value })"
                     />
+                    @if (!validTicketSubprotocol(draft.ticketSubprotocol)) {
+                      <span class="hint danger-text">
+                        Letters, digits and the symbols of an HTTP token only.
+                      </span>
+                    } @else {
+                      <span class="hint">
+                        The ticket is appended to this to make the subprotocol the socket offers;
+                        empty offers the bare ticket.
+                      </span>
+                    }
                   </label>
+                  @if (draft.auth === 'token-endpoint') {
+                    <label class="field">
+                      <span class="label-text">Token JSON path</span>
+                      <input
+                        class="input mono"
+                        [value]="draft.tokenPath"
+                        (input)="patchDraft({ tokenPath: $any($event.target).value })"
+                        placeholder="access_token"
+                      />
+                    </label>
+                    <label class="field">
+                      <span class="label-text">Lifetime JSON path</span>
+                      <input
+                        class="input mono"
+                        [value]="draft.expiresInPath"
+                        (input)="patchDraft({ expiresInPath: $any($event.target).value })"
+                        placeholder="expires_in"
+                      />
+                      <span class="hint">
+                        Seconds. A token whose answer states none is held for its own JWT expiry,
+                        then for the fallback lifetime below.
+                      </span>
+                    </label>
+                    <label class="field">
+                      <span class="label-text">Fallback lifetime (minutes)</span>
+                      <input
+                        class="input"
+                        type="number"
+                        min="1"
+                        [value]="fallbackValue()"
+                        (input)="
+                          patchDraft({ fallbackMinutes: numberOrNull($any($event.target).value) })
+                        "
+                        placeholder="60"
+                      />
+                    </label>
+                  }
                 </details>
               }
               @if (trustLink(); as link) {
@@ -680,11 +771,51 @@ class CapabilityMatrix {
       z-index: 51;
       width: min(520px, calc(100vw - 32px));
       max-height: 76vh;
-      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
       background: var(--bg-raised);
       border: 1px solid var(--border);
       border-radius: var(--radius-lg);
       box-shadow: 0 18px 50px rgb(0 0 0 / 0.35);
+    }
+    /* The title and the buttons stay in view; the fields scroll between them. */
+    .modal .dialog-head,
+    .modal .dialog-foot {
+      flex: none;
+    }
+    .modal .dialog-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      padding-bottom: var(--pad-lg);
+    }
+    .modal .dialog-foot {
+      border-top: 1px solid var(--border);
+      padding-top: var(--pad-lg);
+    }
+    .modal .dialog-body > :last-child {
+      margin-bottom: 0;
+    }
+    .modal .dialog-body > .hint {
+      display: block;
+      margin-top: var(--pad-md);
+      font-size: 12px;
+    }
+    .modal label.row {
+      margin-bottom: var(--pad-lg);
+    }
+    .secret {
+      position: relative;
+      display: block;
+    }
+    .secret .input {
+      padding-right: 34px;
+    }
+    .secret .reveal {
+      position: absolute;
+      top: 50%;
+      right: 3px;
+      transform: translateY(-50%);
     }
     .danger-text {
       color: var(--danger);
@@ -760,17 +891,23 @@ class CapabilityMatrix {
       gap: var(--pad-md);
       border-top: 1px solid var(--border);
       margin-top: var(--pad-lg);
-      padding-top: var(--pad-md);
-      margin-bottom: var(--pad-lg);
+      padding-top: var(--pad-lg);
     }
     .trust-row .hint {
       flex: 1;
       margin: 0;
+      color: var(--text-muted);
+      font-size: 12px;
+      line-height: 1.45;
     }
     .advanced {
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
       padding: var(--pad-sm) var(--pad-md);
+      margin-bottom: var(--pad-lg);
+    }
+    .advanced > :last-child {
+      margin-bottom: var(--pad-sm);
     }
     .advanced summary {
       cursor: pointer;
@@ -792,6 +929,8 @@ export class ConnectionManager {
   readonly editing = signal<ConnectionDraft | null>(null);
   /** A save that found the connection removed in another tab. */
   readonly saveConflict = signal(false);
+  /** The dialog's password or key field shows its text; every opening starts hidden. */
+  readonly showSecret = signal(false);
   readonly testResults = signal<Record<string, TestResult>>({});
   readonly testing = signal<string | null>(null);
 
@@ -834,6 +973,7 @@ export class ConnectionManager {
       username: '',
       key: '',
       rememberKey: false,
+      ...DEFAULT_TICKET_EXCHANGE,
       tokenUrl: '',
       tokenPath: '',
       expiresInPath: '',
@@ -843,11 +983,13 @@ export class ConnectionManager {
 
   newConnection(): void {
     this.saveConflict.set(false);
+    this.showSecret.set(false);
     this.editing.set(this.newConnectionDraft());
   }
 
   editConnection(runtime: ConnectionRuntime): void {
     this.saveConflict.set(false);
+    this.showSecret.set(false);
     // The key field shows the secret this tab knows (remembered in the
     // shared document, or kept in this tab's session storage), and the
     // checkbox reflects where it lives. A token endpoint has no typed secret
@@ -863,13 +1005,15 @@ export class ConnectionManager {
   }
 
   patchDraft(patch: Partial<ConnectionDraft>): void {
+    // A different credential is a different secret: it starts hidden.
+    if (patch.auth !== undefined) this.showSecret.set(false);
     this.editing.update((draft) => (draft ? { ...draft, ...patch } : draft));
   }
 
-  /** The `open the server's page` link: the server's own page, for wss:// URLs on the acp-demux backend. */
+  /** The `open the server's page` link: the server's own page, for wss:// URLs on the ticket backend. */
   trustLink(): string | null {
     const draft = this.editing();
-    if (!draft || draft.backend !== 'acp-demux') return null;
+    if (!draft || draft.backend !== 'ticket') return null;
     return certificateTrustUrl(draft.url);
   }
 
@@ -882,13 +1026,28 @@ export class ConnectionManager {
     return isValidTokenUrl(url);
   }
 
-  /** Save waits for a valid URL, and for a valid token URL when the auth is that. */
+  /** The ticket endpoint and subprotocol prefix must be usable when the exchange is configured. */
+  validTicketEndpoint(value: string): boolean {
+    return isValidTicketEndpoint(value);
+  }
+
+  validTicketSubprotocol(value: string): boolean {
+    return isValidTicketSubprotocol(value);
+  }
+
+  /**
+   * Save waits for a valid URL, a valid token URL when the auth is that, and
+   * a usable ticket endpoint, JSON path and subprotocol prefix when a
+   * credential is exchanged.
+   */
   canSave(draft: ConnectionDraft): boolean {
     if (!isValidConnectionUrl(draft.url)) return false;
+    if (draft.backend !== 'ticket' || draft.auth === 'none') return true;
     return (
-      draft.backend !== 'acp-demux' ||
-      draft.auth !== 'token-endpoint' ||
-      isValidTokenUrl(draft.tokenUrl)
+      isValidTicketEndpoint(draft.ticketEndpoint) &&
+      draft.ticketJsonPath.trim() !== '' &&
+      isValidTicketSubprotocol(draft.ticketSubprotocol) &&
+      (draft.auth !== 'token-endpoint' || isValidTokenUrl(draft.tokenUrl))
     );
   }
 
@@ -1006,11 +1165,11 @@ export class ConnectionManager {
     this.testing.set(runtime.id);
     try {
       // The same transport path the runtime connects on: a ticketed socket
-      // when the connection has an acp-demux credential, a plain one
-      // otherwise.
+      // when the connection has a ticket credential, a plain one otherwise.
       const opener = transportOpener(
         runtime.config.url,
         this.connections.effectiveAuth(runtime.config),
+        runtime.config,
       );
       const { adapter } = await negotiate(opener);
       const caps = adapter.capabilities;

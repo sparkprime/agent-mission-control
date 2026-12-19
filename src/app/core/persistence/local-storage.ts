@@ -3,13 +3,14 @@
  * key, shared by every tab of this origin.
  *
  * - connections: id, name, URL, enabled flag and order, the backend type
- *   (standard or acp-demux), and the acp-demux authentication: the type
+ *   (standard or ticket), and the ticket authentication: the type
  *   (none, HTTP Basic, shared key, or token endpoint), the typed secrets —
  *   the Basic password, the shared Bearer key — in this shared document
  *   only behind the *remember* consent of its section
  *   (docs/decisions/key-storage.md), in this tab's sessionStorage otherwise
- *   (session-keys.ts) — and the token endpoint's URL and reading fields,
- *   none of which is a secret. The token the endpoint mints is a secret and
+ *   (session-keys.ts) — the names of the ticket exchange (endpoint, answer
+ *   path, subprotocol prefix), and the token endpoint's URL and reading
+ *   fields, none of which is a secret. The token the endpoint mints is a secret and
  *   is never stored: it lives in the tab's memory
  *   (core/acp/transport/token-endpoint.ts).
  * - display preferences;
@@ -67,18 +68,19 @@
  */
 import { computed, Injectable, signal, type Signal } from '@angular/core';
 import type { Cost } from '../acp/model/types';
+import { DEFAULT_TICKET_EXCHANGE } from '../acp/transport/ticket-transport';
 
 /**
  * What stands behind the connection URL: a plain ACP WebSocket endpoint
- * (websocketd and friends), or an [acp-demux](https://github.com/sparkprime/acp-demux)
- * server, which can require a key and exchanges it for a one-time ticket
- * (`core/acp/transport/acp-demux-transport.ts`). Tickets are not
- * standard ACP, so the type is explicit in the dialog rather than guessed.
+ * (websocketd and friends), or a server that can require a credential and
+ * exchanges it for a one-time ticket the socket presents as a subprotocol
+ * (`core/acp/transport/ticket-transport.ts`). Tickets are not standard ACP,
+ * so the type is explicit in the dialog rather than guessed.
  */
-export type BackendType = 'standard' | 'acp-demux';
+export type BackendType = 'standard' | 'ticket';
 
 /**
- * How a connection proves itself to the acp-demux ticket endpoint. The
+ * How a connection proves itself to the ticket endpoint. The
  * standard backend authenticates by URL only, so its connections carry
  * `none`. `basic` is a typed pair; `shared-key` is one key typed whole,
  * presented as the Bearer credential — the static token where
@@ -94,9 +96,9 @@ export interface PersistedConnection {
   enabled: boolean;
   order: number;
   backend: BackendType;
-  /** Which of the acp-demux credentials this connection presents. */
+  /** Which of the ticket credentials this connection presents. */
   auth: AuthType;
-  /** HTTP Basic username for the acp-demux ticket request; '' when none. */
+  /** HTTP Basic username for the ticket request; '' when none. */
   username: string;
   /**
    * The typed secret — the Basic password, or the shared key presented as
@@ -106,6 +108,12 @@ export interface PersistedConnection {
    * is where the two stores meet.
    */
   key: string;
+  /** The ticket endpoint: a path appended to the connection URL's, a whole `http(s)` URL, or empty for its own path. */
+  ticketEndpoint: string;
+  /** The JSON path of the ticket in the endpoint's answer. */
+  ticketJsonPath: string;
+  /** What the ticket is appended to, to make the subprotocol offered; empty offers the bare ticket. */
+  ticketSubprotocol: string;
   /** The URL whose answer carries the token (`auth: 'token-endpoint'`); not a secret. */
   tokenUrl: string;
   /** The JSON path of the minted token in the endpoint's answer; '' is OAuth's `access_token`. */
@@ -205,7 +213,7 @@ export interface PersistedDoc {
 }
 
 const STORAGE_KEY = 'agent-mission-control:v1';
-const CURRENT_VERSION = 8;
+const CURRENT_VERSION = 10;
 
 function defaultPreferences(): DisplayPreferences {
   return {
@@ -244,16 +252,47 @@ const migrations: Record<number, (doc: Record<string, unknown>) => Record<string
   // v4 → v5: the document gains the recent-models list. `normalizeDoc` fills
   // it in.
   4: (doc) => ({ ...doc, version: 5 }),
-  // v5 → v6: connections gain the acp-demux backend fields.
+  // v5 → v6: connections gain the ticket backend fields.
   // `normalizeDoc` fills them in.
   5: (doc) => ({ ...doc, version: 6 }),
   // v6 → v7: the document gains the unsent draft texts. `normalizeDoc`
   // fills them in.
   6: (doc) => ({ ...doc, version: 7 }),
-  // v7 → v8: connections gain the acp-demux authentication type and the
+  // v7 → v8: connections gain the ticket authentication type and the
   // token endpoint's fields. `normalizeDoc` fills them in (a stored key
   // reads as `basic`, everything else as `none`).
   7: (doc) => ({ ...doc, version: 8 }),
+  // v8 → v9: the `acp-demux` backend type is named for what it does, `ticket`,
+  // and the ticket exchange's names become connection fields (`normalizeDoc`
+  // fills them in with the names a v8 connection already spoke).
+  8: (doc) => ({
+    ...doc,
+    version: 9,
+    connections: Array.isArray(doc.connections)
+      ? (doc.connections as Record<string, unknown>[]).map((c) =>
+          c?.backend === 'acp-demux' ? { ...c, backend: 'ticket' } : c,
+        )
+      : doc.connections,
+  }),
+  // v9 → v10: the ticket exchange's names are stored as they stand, so an
+  // empty one is empty. A v9 document wrote an empty name for "the default",
+  // so each becomes the default's value here.
+  9: (doc) => ({
+    ...doc,
+    version: 10,
+    connections: Array.isArray(doc.connections)
+      ? (doc.connections as Record<string, unknown>[]).map((c) =>
+          c && typeof c === 'object'
+            ? {
+                ...c,
+                ticketEndpoint: c.ticketEndpoint || DEFAULT_TICKET_EXCHANGE.ticketEndpoint,
+                ticketJsonPath: c.ticketJsonPath || DEFAULT_TICKET_EXCHANGE.ticketJsonPath,
+                ticketSubprotocol: c.ticketSubprotocol || DEFAULT_TICKET_EXCHANGE.ticketSubprotocol,
+              }
+            : c,
+        )
+      : doc.connections,
+  }),
 };
 
 /** What a `mutate` returns from its function when the change cannot apply. */
@@ -446,10 +485,22 @@ function normalizeDoc(raw: Record<string, unknown>): PersistedDoc {
             url: o.url,
             enabled: o.enabled !== false,
             order: typeof o.order === 'number' ? o.order : 0,
-            backend: o.backend === 'acp-demux' ? 'acp-demux' : 'standard',
+            backend: o.backend === 'ticket' ? 'ticket' : 'standard',
             auth: normalizeAuth(o),
             username: typeof o.username === 'string' ? o.username : '',
             key: typeof o.key === 'string' ? o.key : '',
+            ticketEndpoint:
+              typeof o.ticketEndpoint === 'string'
+                ? o.ticketEndpoint
+                : DEFAULT_TICKET_EXCHANGE.ticketEndpoint,
+            ticketJsonPath:
+              typeof o.ticketJsonPath === 'string'
+                ? o.ticketJsonPath
+                : DEFAULT_TICKET_EXCHANGE.ticketJsonPath,
+            ticketSubprotocol:
+              typeof o.ticketSubprotocol === 'string'
+                ? o.ticketSubprotocol
+                : DEFAULT_TICKET_EXCHANGE.ticketSubprotocol,
             tokenUrl: typeof o.tokenUrl === 'string' ? o.tokenUrl : '',
             tokenPath: typeof o.tokenPath === 'string' ? o.tokenPath : '',
             expiresInPath: typeof o.expiresInPath === 'string' ? o.expiresInPath : '',

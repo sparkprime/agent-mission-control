@@ -7,8 +7,9 @@ The tests themselves. Each file covers one feature area; each test is one small 
 | File                                    | Area                                                                                                                     |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `connections`                           | adding, testing, enabling and disabling connections; row states; server-down and reconnect; the dialog's backend types, authentication types and key storage |
-| `ticket`                                | the acp-demux backend: the typed-credential-for-ticket exchange (Basic pair, shared Bearer key), one ticket per socket, the stated failure meanings (the minted-token half is `token-auth`) |
-| `token-auth`                            | the acp-demux token endpoint: the browser-sign-in mint, its per-URL cache, the re-mint on rejection, the stated failure meanings |
+| `ticket`                                | the ticket backend with acp-demux's names: the typed-credential-for-ticket exchange (Basic pair, shared Bearer key), one ticket per socket, the stated failure meanings (the minted-token half is `token-auth`) |
+| `ticket-names`                          | the exchange's configurable names (endpoint, answer path, subprotocol prefix): a renamed server connects (empty prefix and endpoint included), a mismatch is stated, the dialog's Advanced section prefills, validates and saves them, and stored `acp-demux` and v9 connections migrate |
+| `token-auth`                            | the token endpoint: the browser-sign-in mint, its per-URL cache, the re-mint on rejection, the stated failure meanings |
 | `negotiation`                           | v1/v2 selection at connect, and the fallback and timeout branches                                                        |
 | `rail`, `browse`                        | the rail tree and project derivation; the browse pane a name-only rail click opens                                       |
 | `opening`, `navigation`                 | opening sessions by click, deep link, reload and new-session; back/forward, session rows as links, two tabs, unknown ids |

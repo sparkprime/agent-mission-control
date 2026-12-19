@@ -24,7 +24,7 @@ import {
   TicketError,
   type TicketAuth,
   type TicketFailure,
-} from '../acp/transport/acp-demux-transport';
+} from '../acp/transport/ticket-transport';
 import { SocketOpenError } from '../acp/transport/ws-transport';
 import { buildProjectIndex, normalizeCwd, projectKey, type Project } from './project-index';
 import { SubagentRegistry } from './subagent-registry';
@@ -40,7 +40,7 @@ export interface ConnectionHost {
   setProjectExpanded(connectionId: string, cwd: string, expanded: boolean): void;
   /** Writes the config; false when the connection was removed elsewhere. */
   updateConnection(config: PersistedConnection): boolean;
-  /** The acp-demux credential a connect presents; null for a plain socket. */
+  /** The ticket credential a connect presents; null for a plain socket. */
   effectiveAuth(config: PersistedConnection): TicketAuth | null;
 }
 
@@ -181,7 +181,7 @@ export class ConnectionRuntime {
   readonly expanded = signal(false);
   /**
    * The failure of the last connect attempt that never reached the agent: a
-   * refused ticket exchange (an acp-demux backend with a key), or a socket
+   * refused ticket exchange (a ticket backend with a key), or a socket
    * that never opened (`SocketOpenError`, either backend). Cleared on
    * success and teardown; read by `certificateTrustLink`.
    */
@@ -396,7 +396,11 @@ export class ConnectionRuntime {
       // The opener fetches a fresh ticket per socket (single-use as they
       // are), including for each of a negotiation's retries, and is the
       // plain socket whenever there is no credential.
-      const openTransport = transportOpener(url, this.service.effectiveAuth(this.config));
+      const openTransport = transportOpener(
+        url,
+        this.service.effectiveAuth(this.config),
+        this.config,
+      );
       if (!inCycle) this.status.set('initializing');
       const { adapter } = await negotiate(openTransport, (peer) => {
         void peer;
