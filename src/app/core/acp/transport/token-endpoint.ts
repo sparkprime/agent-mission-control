@@ -3,8 +3,10 @@
  * token, fetched with the browser's own credentials (`credentials:
  * 'include'`), so whatever signs the browser in — Kerberos via the OS, a
  * client certificate, an existing session — happens in the HTTP layer and
- * is invisible here. What is visible is the answer: a token at a JSON path,
- * and its lifetime.
+ * is invisible here. The ask is a POST — the OAuth token endpoint's method
+ * (RFC 6749 §3.2), the one standard minters answer, so a 405 back is stated
+ * as the method mismatch it is, not as a sign-in failure. What is visible
+ * is the answer: a token at a JSON path, and its lifetime.
  *
  * Sign-in has to work without interaction: a redirect to a login page inside
  * a `fetch` cannot be answered — the browser fills in no form — so an
@@ -108,6 +110,7 @@ async function mint(config: TokenEndpointConfig): Promise<MintedToken> {
   let response: Response;
   try {
     response = await fetch(config.tokenUrl, {
+      method: 'POST',
       credentials: 'include',
       headers: { accept: 'application/json' },
     });
@@ -122,6 +125,12 @@ async function mint(config: TokenEndpointConfig): Promise<MintedToken> {
     );
   }
   if (!response.ok) {
+    if (response.status === 405) {
+      throw new TokenMintError(
+        'refused',
+        `The token endpoint at ${config.tokenUrl} answered 405: it does not accept POST, the method the OAuth token endpoint requires.`,
+      );
+    }
     throw new TokenMintError(
       'refused',
       `The token endpoint at ${config.tokenUrl} answered ${response.status}: the browser is not signed in to it, or it does not admit this page. Sign-in here has to work without interaction.`,

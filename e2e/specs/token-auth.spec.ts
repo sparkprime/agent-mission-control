@@ -5,10 +5,12 @@ import { Rail } from '../pages/rail';
 /**
  * The token-endpoint authentication: the browser signs in to a URL whose
  * answer carries a bearer token, and the token goes to the ticket exchange as
- * the Bearer credential. The mint is one request per expiry window however
+ * the Bearer credential. The mint asks with POST — the OAuth token endpoint's
+ * method — and the fake minter answers nothing else, so every mint here
+ * proves the method. The mint is one request per expiry window however
  * often sockets reconnect, one re-mint when the server rejects a token as
  * stale, and the stated failure meanings when the endpoint is unreachable,
- * refuses the browser, or answers no token.
+ * refuses the browser, does not accept the method, or answers no token.
  */
 test.describe('token endpoint authentication', () => {
   test('a token is minted once and held across reconnects', async ({ page, agent }) => {
@@ -153,6 +155,34 @@ test.describe('token endpoint authentication', () => {
     await settled(page, agent);
     // The ticket exchange was never reached.
     expect(agent.tokens.issued()).toBe(1);
+    expect(agent.tickets.attempts()).toBe(0);
+  });
+
+  test('a minter that does not accept POST is stated as the method mismatch it is', async ({
+    page,
+    agent,
+  }) => {
+    // The minter answers GET only. The mint's POST is refused with 405,
+    // and the connect states the method mismatch, not a sign-in failure.
+    agent.tokens.serve(['corp-token'], { method: 'get' });
+    await seed(page, agent, {
+      connections: [
+        {
+          profile: 'v2',
+          backend: 'ticket',
+          auth: 'token-endpoint',
+          tokenUrl: agent.tokenUrl('v2'),
+        },
+      ],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await conn.expand();
+    await expect(conn.errorPane).toContainText('answered 405');
+    await expect(conn.errorPane).toContainText('does not accept POST');
+    await settled(page, agent);
+    expect(agent.tokens.issued()).toBe(0);
     expect(agent.tickets.attempts()).toBe(0);
   });
 

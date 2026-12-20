@@ -112,16 +112,26 @@ type TokenMintShape = 'standard' | 'nested' | 'tokenless' | 'jwt' | 'bare';
 
 /**
  * The corp-style token minter, mirroring what a token-endpoint connection
- * points at: a URL the browser signs in to (here: any request is a signed-in
- * one, `refuse()` excepted) whose answer carries a bearer token the ticket
- * endpoint accepts (`tickets.bearer`). The first mint sets a session cookie
- * and every later mint demands it back, so a mint that arrives without the
- * browser's credentials is answered as refused — the way the real endpoint
- * would answer a request that carried no sign-in.
+ * points at: a URL the browser signs in to (here: a request of the minter's
+ * method is a signed-in one, `refuse()` excepted; any other method is
+ * answered 405, the way a standard minter answers a GET) whose answer
+ * carries a bearer token the ticket endpoint accepts (`tickets.bearer`).
+ * The first mint sets a session cookie and every later mint demands it
+ * back, so a mint that arrives without the browser's credentials is
+ * answered as refused — the way the real endpoint would answer a request
+ * that carried no sign-in.
  */
 export interface TokensApi {
-  /** Serve these tokens in order (the last repeats); `expiresIn` seconds is the stated lifetime. */
-  serve(tokens: string[], options?: { expiresIn?: number; shape?: TokenMintShape }): void;
+  /**
+   * Serve these tokens in order (the last repeats); `expiresIn` seconds is
+   * the stated lifetime, and `method` is the one request the minter
+   * answers: `post` (the default, the OAuth token endpoint's method) or
+   * `get`, which refuses POST with 405.
+   */
+  serve(
+    tokens: string[],
+    options?: { expiresIn?: number; shape?: TokenMintShape; method?: 'get' | 'post' },
+  ): void;
   /** Answer 401: the browser is not signed in. */
   refuse(): void;
   /** Mints so far, refused ones included. */
@@ -133,6 +143,8 @@ interface MintState {
   tokens: string[];
   expiresIn: number;
   shape: TokenMintShape;
+  /** The one request the minter answers; any other is a 405. */
+  method: 'get' | 'post';
   refused: boolean;
   count: number;
 }
@@ -399,7 +411,7 @@ export class FakeAgentServer {
     );
   }
 
-  /** `GET <profile-path>/token`: CORS with credentials, the session cookie, then the token. */
+  /** `POST <profile-path>/token`: CORS with credentials, the session cookie, then the token. */
   private onMintRequest(req: IncomingMessage, res: http.ServerResponse): void {
     this.cors(req, res);
     // The browser can only carry the sign-in (a cookie, a Kerberos header)
@@ -414,6 +426,15 @@ export class FakeAgentServer {
     }
     const state = this.mint;
     if (!state) return;
+    // The OAuth token endpoint's method (RFC 6749 §3.2): the minter answers
+    // the one it is configured for, and refuses any other the way a
+    // standard minter refuses a GET.
+    const expected = state.method === 'get' ? 'GET' : 'POST';
+    if (req.method !== expected) {
+      res.writeHead(405);
+      res.end(`${expected} required\n`);
+      return;
+    }
     state.count += 1;
     if (state.refused) {
       res.writeHead(401);
@@ -619,12 +640,20 @@ export class FakeAgentServer {
         tokens,
         expiresIn: options?.expiresIn ?? 3600,
         shape: options?.shape ?? 'standard',
+        method: options?.method ?? 'post',
         refused: false,
         count: 0,
       };
     },
     refuse: () => {
-      this.mint = { tokens: [], expiresIn: 3600, shape: 'standard', refused: true, count: 0 };
+      this.mint = {
+        tokens: [],
+        expiresIn: 3600,
+        shape: 'standard',
+        method: 'post',
+        refused: true,
+        count: 0,
+      };
     },
     issued: () => this.mint?.count ?? 0,
   };
