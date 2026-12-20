@@ -9,8 +9,8 @@
  *   only behind the *remember* consent of its section
  *   (docs/decisions/key-storage.md), in this tab's sessionStorage otherwise
  *   (session-keys.ts) — the names of the ticket exchange (endpoint, answer
- *   path, subprotocol prefix), and the token endpoint's URL and reading
- *   fields, none of which is a secret. The token the endpoint mints is a secret and
+ *   path, subprotocol prefix), and the token endpoint's URL, reading fields
+ *   and request headers, none of which is a secret. The token the endpoint mints is a secret and
  *   is never stored: it lives in the tab's memory
  *   (core/acp/transport/token-endpoint.ts).
  * - display preferences;
@@ -120,6 +120,11 @@ export interface PersistedConnection {
   tokenPath: string;
   /** The JSON path of the token's lifetime in seconds; '' is OAuth's `expires_in`. */
   expiresInPath: string;
+  /**
+   * Request headers the mint sends, one Name: value pair per line
+   * (`auth: 'token-endpoint'`); '' sends none. Not a secret.
+   */
+  tokenHeaders: string;
   /** Minutes to hold a token that states no lifetime anywhere; 0 holds it for 60 (the transport's default). */
   fallbackMinutes: number;
 }
@@ -213,7 +218,7 @@ export interface PersistedDoc {
 }
 
 const STORAGE_KEY = 'agent-mission-control:v1';
-const CURRENT_VERSION = 10;
+const CURRENT_VERSION = 11;
 
 function defaultPreferences(): DisplayPreferences {
   return {
@@ -293,6 +298,9 @@ const migrations: Record<number, (doc: Record<string, unknown>) => Record<string
         )
       : doc.connections,
   }),
+  // v10 → v11: connections gain the token endpoint's request headers.
+  // `normalizeDoc` fills them in.
+  10: (doc) => ({ ...doc, version: 11 }),
 };
 
 /** What a `mutate` returns from its function when the change cannot apply. */
@@ -504,6 +512,7 @@ function normalizeDoc(raw: Record<string, unknown>): PersistedDoc {
             tokenUrl: typeof o.tokenUrl === 'string' ? o.tokenUrl : '',
             tokenPath: typeof o.tokenPath === 'string' ? o.tokenPath : '',
             expiresInPath: typeof o.expiresInPath === 'string' ? o.expiresInPath : '',
+            tokenHeaders: typeof o.tokenHeaders === 'string' ? o.tokenHeaders : '',
             fallbackMinutes:
               typeof o.fallbackMinutes === 'number' && o.fallbackMinutes > 0
                 ? o.fallbackMinutes

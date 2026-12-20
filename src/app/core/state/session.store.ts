@@ -328,8 +328,11 @@ export class SessionStore {
           title: 'Session not found on this agent',
           detail: 'It may have been deleted.',
         });
-        // The session is gone: its draft has nothing to come back to.
+        // The session is gone: its draft has nothing to come back to, and the
+        // fallback row this tab kept for it (a session the agent never
+        // listed) has nothing left to reopen.
         this.drafts.clear(connection.id, sessionId);
+        connection.removeLocalSession(sessionId);
         // The list is stale; refresh it alongside the error.
         void connection.refresh();
         // Not-found is the agent's word — but a message match that can

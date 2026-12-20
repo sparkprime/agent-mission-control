@@ -64,6 +64,8 @@ export interface SeedInput {
   tokenPath?: string;
   /** The JSON path of the token's lifetime in seconds. */
   expiresInPath?: string;
+  /** Request headers the mint sends, one Name: value pair per line. */
+  tokenHeaders?: string;
   /** Minutes to hold a token that states no lifetime. */
   fallbackMinutes?: number;
 }
@@ -93,6 +95,7 @@ export async function seed(
     tokenUrl: c.tokenUrl ?? '',
     tokenPath: c.tokenPath ?? '',
     expiresInPath: c.expiresInPath ?? '',
+    tokenHeaders: c.tokenHeaders ?? '',
     fallbackMinutes: c.fallbackMinutes ?? 0,
   }));
   const rail: RailState = { connections: {}, projects: {}, subagents: {} };
@@ -100,7 +103,7 @@ export async function seed(
     if (c.expanded) rail.connections[`c-e2e-${i + 1}`] = true;
   });
   const doc: PersistedDoc = {
-    version: 10,
+    version: 11,
     connections,
     prefs: { ...DEFAULT_PREFS, ...(input.prefs ?? {}) },
     subagents: {},

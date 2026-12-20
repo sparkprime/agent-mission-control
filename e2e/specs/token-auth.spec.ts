@@ -186,6 +186,34 @@ test.describe('token endpoint authentication', () => {
     expect(agent.tickets.attempts()).toBe(0);
   });
 
+  test('the mint sends the configured request headers', async ({ page, agent }) => {
+    // A minter that parses by content type, and a header of the deployment's
+    // own that makes the mint preflight first: both ride along on the mint,
+    // and the endpoint allows them like the ticket's always did.
+    agent.tickets.bearer('corp-token');
+    agent.tokens.serve(['corp-token']);
+    await seed(page, agent, {
+      connections: [
+        {
+          profile: 'v2',
+          backend: 'ticket',
+          auth: 'token-endpoint',
+          tokenUrl: agent.tokenUrl('v2'),
+          tokenHeaders: 'Content-Type: application/x-www-form-urlencoded\nX-Corp-Header: sso-1',
+        },
+      ],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    await expect(rail.connection('fake-v2').row).toHaveAttribute('title', /Connected/);
+    await settled(page, agent);
+    const headers = agent.tokens.lastHeaders();
+    expect(headers?.['content-type']).toBe('application/x-www-form-urlencoded');
+    expect(headers?.['x-corp-header']).toBe('sso-1');
+    expect(headers?.accept).toBe('application/json');
+    expect(agent.tokens.issued()).toBe(1);
+  });
+
   test('an unreachable minter states the three meanings', async ({ page, agent }) => {
     // An https token URL against the plain-http fake: the mint fails at the
     // TLS handshake, which the page sees exactly like an unreachable

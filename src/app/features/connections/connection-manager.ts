@@ -22,7 +22,7 @@ import {
   isValidTicketSubprotocol,
   transportOpener,
 } from '../../core/acp/transport/ticket-transport';
-import { isValidTokenUrl } from '../../core/acp/transport/token-endpoint';
+import { isValidTokenUrl, parseTokenHeaders } from '../../core/acp/transport/token-endpoint';
 import { negotiate } from '../../core/acp/protocol/negotiate';
 import type { AgentCapabilities, AuthMethod } from '../../core/acp/model/types';
 import {
@@ -82,6 +82,8 @@ interface ConnectionDraft {
   tokenPath: string;
   /** The JSON path of the token's lifetime in seconds; '' is OAuth's `expires_in`. */
   expiresInPath: string;
+  /** The mint's request headers, one Name: value pair per line; '' sends none. */
+  tokenHeaders: string;
   /** Minutes to hold a token that states no lifetime; null is the default. */
   fallbackMinutes: number | null;
 }
@@ -593,6 +595,23 @@ class CapabilityMatrix {
                         placeholder="60"
                       />
                     </label>
+                    <label class="field">
+                      <span class="label-text">Request headers</span>
+                      <textarea
+                        class="input mono"
+                        rows="3"
+                        [value]="draft.tokenHeaders"
+                        (input)="patchDraft({ tokenHeaders: $any($event.target).value })"
+                        placeholder="Key1: Value1&#10;Key2: Value2"
+                      ></textarea>
+                      @if (tokenHeadersError(); as error) {
+                        <span class="hint danger-text">{{ error }}</span>
+                      } @else {
+                        <span class="hint">
+                          One Name: value pair per line, sent with every mint.
+                        </span>
+                      }
+                    </label>
                   }
                 </details>
               }
@@ -977,6 +996,7 @@ export class ConnectionManager {
       tokenUrl: '',
       tokenPath: '',
       expiresInPath: '',
+      tokenHeaders: '',
       fallbackMinutes: null,
     };
   }
@@ -1036,9 +1056,9 @@ export class ConnectionManager {
   }
 
   /**
-   * Save waits for a valid URL, a valid token URL when the auth is that, and
-   * a usable ticket endpoint, JSON path and subprotocol prefix when a
-   * credential is exchanged.
+   * Save waits for a valid URL, a valid token URL and parseable request
+   * headers when the auth is that, and a usable ticket endpoint, JSON path
+   * and subprotocol prefix when a credential is exchanged.
    */
   canSave(draft: ConnectionDraft): boolean {
     if (!isValidConnectionUrl(draft.url)) return false;
@@ -1047,7 +1067,8 @@ export class ConnectionManager {
       isValidTicketEndpoint(draft.ticketEndpoint) &&
       draft.ticketJsonPath.trim() !== '' &&
       isValidTicketSubprotocol(draft.ticketSubprotocol) &&
-      (draft.auth !== 'token-endpoint' || isValidTokenUrl(draft.tokenUrl))
+      (draft.auth !== 'token-endpoint' ||
+        (isValidTokenUrl(draft.tokenUrl) && parseTokenHeaders(draft.tokenHeaders).error === null))
     );
   }
 
@@ -1061,6 +1082,11 @@ export class ConnectionManager {
   fallbackValue(): string {
     const minutes = this.editing()?.fallbackMinutes;
     return minutes === null || minutes === undefined ? '' : String(minutes);
+  }
+
+  /** The first headers line that is not a Name: value pair, for the danger hint. */
+  tokenHeadersError(): string | null {
+    return parseTokenHeaders(this.editing()?.tokenHeaders ?? '').error;
   }
 
   isInsecure(url: string): boolean {
@@ -1107,6 +1133,9 @@ export class ConnectionManager {
 
   save(draft: ConnectionDraft): void {
     if (!isValidConnectionUrl(draft.url)) return;
+    if (draft.auth === 'token-endpoint' && parseTokenHeaders(draft.tokenHeaders).error !== null) {
+      return;
+    }
     // One write of every field, key routing included; a false means the
     // connection was removed in another tab since the dialog read it.
     const saved = this.connections.saveConnection(draft);

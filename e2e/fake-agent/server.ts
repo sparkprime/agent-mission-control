@@ -136,6 +136,8 @@ export interface TokensApi {
   refuse(): void;
   /** Mints so far, refused ones included. */
   issued(): number;
+  /** The headers the last mint request carried (names lower-cased); null before one. */
+  lastHeaders(): Record<string, string> | null;
 }
 
 /** The minter's configured state; null while no test has turned it on. */
@@ -289,6 +291,8 @@ export class FakeAgentServer {
   private acceptMintedTokens = false;
   /** Every token the minter has served, for `acceptMintedTokens` to validate. */
   private mintedTokens = new Set<string>();
+  /** The headers the last mint request carried. */
+  private lastMintHeaders: Record<string, string> | null = null;
   private refuseTicketOrigin = false;
   private echoTickets = true;
   /** The names the exchange is spoken under (`tickets.rename`). */
@@ -435,6 +439,7 @@ export class FakeAgentServer {
       res.end(`${expected} required\n`);
       return;
     }
+    this.lastMintHeaders = { ...req.headers } as Record<string, string>;
     state.count += 1;
     if (state.refused) {
       res.writeHead(401);
@@ -477,7 +482,14 @@ export class FakeAgentServer {
     const origin = req.headers.origin;
     if (typeof origin !== 'string') return;
     res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    // The preflight names the headers the real request will carry; a server
+    // that accepts them answers with exactly those, so the mint's configured
+    // headers pass it like the ticket's always did.
+    const requested = req.headers['access-control-request-headers'];
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      typeof requested === 'string' && requested ? requested : 'Authorization, Content-Type',
+    );
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Vary', 'Origin');
   }
@@ -656,6 +668,7 @@ export class FakeAgentServer {
       };
     },
     issued: () => this.mint?.count ?? 0,
+    lastHeaders: () => this.lastMintHeaders,
   };
 
   private addFault(method: string, action: FaultAction, opts?: Scope): void {
@@ -818,6 +831,7 @@ export class FakeAgentServer {
     this.ticketNames = defaultTicketNames();
     this.ticketAttempts = 0;
     this.mint = null;
+    this.lastMintHeaders = null;
     this.book.reset();
   }
 

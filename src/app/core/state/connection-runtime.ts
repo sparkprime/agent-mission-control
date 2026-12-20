@@ -152,8 +152,11 @@ const MAX_LIST_PAGES = 100;
  * (`loadProjectSessions`), merged in so a short or empty page can never
  * blank a project out. "Show older" continues a project's listing from its
  * cursor. A session created or opened in
- * this tab stays listed even if the agent omits it, since some agents do not
- * list sessions without messages. The list is refreshed when a rail row opens,
+ * this tab keeps a fallback row while the agent has never listed it, since
+ * some agents list no session without messages; the fallback retires the
+ * moment the agent lists the session, so the agent's later omission ends the
+ * row — a session the agent listed and no longer lists is gone. The list is
+ * refreshed when a rail row opens,
  * on window focus (for ready, expanded connections), on request, and after a
  * session turns out not to exist. A `session_info_update` updates the listed
  * title and time.
@@ -219,7 +222,20 @@ export class ConnectionRuntime {
    */
   private reconnectCycleActive = false;
   private readonly projectCursors = new Map<string, string | null>();
+  /**
+   * Sessions created or opened in this tab that the agent has never listed:
+   * rows this tab keeps alive on its own (see `addLocalSession`). A listing
+   * that includes one retires its fallback (`confirmListedSessions`).
+   */
   private readonly localSessions = new Map<string, SessionSummary>();
+  /**
+   * Sessions the agent has listed at least once in this runtime's lifetime.
+   * This is what an omission means: a session the agent listed and no longer
+   * lists is gone, while a session it has never listed may be one it merely
+   * does not list (no messages yet). Never cleared, so a fallback cannot be
+   * re-stored for a session the agent has already taken over.
+   */
+  private readonly agentListedSessions = new Set<string>();
   private readonly sessionSubs = new Map<string, SessionSubscription>();
   /**
    * Requests the agent is waiting on, per session, for views that are not
@@ -891,7 +907,7 @@ export class ConnectionRuntime {
   /** Coalesces concurrent `refresh()` calls: one in-flight list. */
   private refreshInFlight: Promise<void> | null = null;
 
-  /** Reload the whole listing, replacing the list (local sessions are kept). */
+  /** Reload the whole listing, replacing it (fallbacks are kept). */
   refresh(): Promise<void> {
     if (this.refreshInFlight) return this.refreshInFlight;
     const promise = this.refreshOnce().finally(() => {
@@ -921,6 +937,7 @@ export class ConnectionRuntime {
       }
       // The per-project cursors belong to the list being replaced; each
       // project's expand re-establishes its paging.
+      this.confirmListedSessions(listed);
       this.projectCursors.clear();
       this.sessions.set(this.mergeSessions(listed));
     } catch (err) {
@@ -960,6 +977,7 @@ export class ConnectionRuntime {
       if (!this.projectCursors.has(key)) {
         this.projectCursors.set(key, result.nextCursor ?? null);
       }
+      this.confirmListedSessions(result.sessions);
       this.sessions.update((existing) => this.mergeSessions([...existing, ...result.sessions]));
     } catch (err) {
       if (!this.isConnectionLost(err)) this.errorText.set(this.describeError(err));
@@ -978,6 +996,7 @@ export class ConnectionRuntime {
       const cursor = this.projectCursors.get(key) ?? null;
       const result = await adapter.sessionApi.list({ cwd, cursor: cursor ?? undefined });
       this.projectCursors.set(key, result.nextCursor ?? null);
+      this.confirmListedSessions(result.sessions);
       this.sessions.update((existing) => this.mergeSessions([...existing, ...result.sessions]));
     } catch (err) {
       if (!this.isConnectionLost(err)) this.errorText.set(this.describeError(err));
@@ -1011,8 +1030,14 @@ export class ConnectionRuntime {
     this.service.setSubagentGroupExpanded(this.id, parentSessionId, expanded);
   }
 
-  /** Keep a session created or opened in this tab listed, whatever the agent lists. */
+  /**
+   * Keep a session created or opened in this tab listed while the agent has
+   * never listed it, since some agents list no session without messages. A
+   * session the agent has listed is the agent's to show: nothing is stored
+   * for it, so a listing that omits it takes its row away.
+   */
   addLocalSession(session: SessionSummary): void {
+    if (this.agentListedSessions.has(session.sessionId)) return;
     this.localSessions.set(session.sessionId, session);
     this.sessions.update((list) => {
       if (list.some((s) => s.sessionId === session.sessionId)) return list;
@@ -1051,6 +1076,19 @@ export class ConnectionRuntime {
     this.projectCursors.clear();
   }
 
+  /**
+   * A listing arrived: every session in it is the agent's own from here on,
+   * so its fallback (if one was kept) retires. Merging afterwards cannot
+   * resurrect what the agent has taken over.
+   */
+  private confirmListedSessions(list: readonly SessionSummary[]): void {
+    for (const s of list) {
+      this.agentListedSessions.add(s.sessionId);
+      this.localSessions.delete(s.sessionId);
+    }
+  }
+
+  /** The agent's list plus the fallback rows of sessions it has never listed. */
   private mergeSessions(agentList: SessionSummary[]): SessionSummary[] {
     const byId = new Map<string, SessionSummary>();
     for (const s of agentList) byId.set(s.sessionId, s);

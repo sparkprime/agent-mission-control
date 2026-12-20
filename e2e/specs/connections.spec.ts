@@ -502,6 +502,17 @@ test.describe('connections', () => {
     await connections.dialog.tokenPathField.fill('data.accessToken');
     await connections.dialog.lifetimePathField.fill('data.ttl');
     await connections.dialog.fallbackMinutesField.fill('90');
+    // A headers line that is not a Name: value pair blocks Save; pairs
+    // persist and prefill.
+    await connections.dialog.tokenHeadersField.fill('Content-Type');
+    await expect(connections.dialog.tokenHeadersErrorHint).toHaveText(
+      'One Name: value pair per line; this is not one: Content-Type',
+    );
+    await expect(connections.dialog.save).toBeDisabled();
+    await connections.dialog.tokenHeadersField.fill(
+      'Content-Type: application/x-www-form-urlencoded\nX-Corp-Header: sso-1',
+    );
+    await expect(connections.dialog.save).toBeEnabled();
     await connections.dialog.save.click();
     await expect(connections.dialog.root).toBeHidden();
 
@@ -513,6 +524,7 @@ test.describe('connections', () => {
         tokenUrl?: string;
         tokenPath?: string;
         expiresInPath?: string;
+        tokenHeaders?: string;
         fallbackMinutes?: number;
         username?: string;
         key?: string;
@@ -523,6 +535,9 @@ test.describe('connections', () => {
     expect(saved?.tokenUrl).toBe('https://sso.corp.example/token');
     expect(saved?.tokenPath).toBe('data.accessToken');
     expect(saved?.expiresInPath).toBe('data.ttl');
+    expect(saved?.tokenHeaders).toBe(
+      'Content-Type: application/x-www-form-urlencoded\nX-Corp-Header: sso-1',
+    );
     expect(saved?.fallbackMinutes).toBe(90);
     // The other auth's fields carry nothing.
     expect(saved?.username).toBe('');
@@ -534,6 +549,9 @@ test.describe('connections', () => {
     await expect(connections.dialog.tokenUrlField).toHaveValue('https://sso.corp.example/token');
     await expect(connections.dialog.tokenPathField).toHaveValue('data.accessToken');
     await expect(connections.dialog.lifetimePathField).toHaveValue('data.ttl');
+    await expect(connections.dialog.tokenHeadersField).toHaveValue(
+      'Content-Type: application/x-www-form-urlencoded\nX-Corp-Header: sso-1',
+    );
     await expect(connections.dialog.fallbackMinutesField).toHaveValue('90');
   });
 

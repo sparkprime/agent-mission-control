@@ -6,7 +6,10 @@
  * is invisible here. The ask is a POST — the OAuth token endpoint's method
  * (RFC 6749 §3.2), the one standard minters answer, so a 405 back is stated
  * as the method mismatch it is, not as a sign-in failure. What is visible
- * is the answer: a token at a JSON path, and its lifetime.
+ * is the answer: a token at a JSON path, and its lifetime. The connection
+ * can add request headers of its own — a Content-Type for a minter that
+ * parses one, a header of the deployment's own; one that is not
+ * CORS-safelisted makes the mint preflight, so the endpoint must allow it.
  *
  * Sign-in has to work without interaction: a redirect to a login page inside
  * a `fetch` cannot be answered — the browser fills in no form — so an
@@ -28,6 +31,12 @@
  */
 import { readJsonPath } from './json-path';
 
+/** One request header the mint sends: a name and its value. */
+export interface TokenHeader {
+  name: string;
+  value: string;
+}
+
 /** Where a browser-sign-in token comes from, and how to read its answer. */
 export interface TokenEndpointConfig {
   /** The URL the browser signs in to; its answer carries the token. */
@@ -36,6 +45,8 @@ export interface TokenEndpointConfig {
   tokenPath: string;
   /** The JSON path of the token's lifetime in seconds; '' is OAuth's `expires_in`. */
   expiresInPath: string;
+  /** Request headers sent with the mint, on top of the default `accept`. */
+  tokenHeaders: TokenHeader[];
   /** Minutes to hold a token that states no lifetime anywhere; 0 holds it for `DEFAULT_FALLBACK_MINUTES`. */
   fallbackMinutes: number;
 }
@@ -105,14 +116,44 @@ export function isValidTokenUrl(url: string): boolean {
   }
 }
 
+/**
+ * The headers a connection configured for its mint, read from the dialog's
+ * `Name: value` lines: the pairs that parse, and the first line that does
+ * not (null when all do) — the dialog states it, the mint sends the rest.
+ */
+export function parseTokenHeaders(text: string): { headers: TokenHeader[]; error: string | null } {
+  const headers: TokenHeader[] = [];
+  let error: string | null = null;
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const match = HEADER_LINE.exec(line);
+    const value = match ? match[2].trim() : '';
+    if (!match || CONTROL_CHAR.test(value)) {
+      error ??= `One Name: value pair per line; this is not one: ${line}`;
+      continue;
+    }
+    headers.push({ name: match[1], value });
+  }
+  return { headers, error };
+}
+
+/** A header name is an HTTP token; a value is anything without control characters. */
+const HEADER_LINE = /^([!#$%&'*+\-.^_`|~0-9A-Za-z]+)[ \t]*:[ \t]*(.*)$/;
+const CONTROL_CHAR = /[\x00-\x1f\x7f]/;
+
 /** One mint: sign in through the browser, then read the token and its lifetime. */
 async function mint(config: TokenEndpointConfig): Promise<MintedToken> {
+  // `set`, so a configured header replaces the default it names instead of
+  // riding beside it: the mint's own accept yields to one of the connection's.
+  const headers = new Headers({ accept: 'application/json' });
+  for (const header of config.tokenHeaders) headers.set(header.name, header.value);
   let response: Response;
   try {
     response = await fetch(config.tokenUrl, {
       method: 'POST',
       credentials: 'include',
-      headers: { accept: 'application/json' },
+      headers,
     });
   } catch {
     // `fetch` throws when the request could not be made at all: the

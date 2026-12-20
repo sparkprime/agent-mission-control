@@ -27,6 +27,7 @@ import {
 import { clearSessionKey, sessionKeyFor, setSessionKey } from '../persistence/session-keys';
 import { TabStore } from '../persistence/tab-store';
 import type { TicketAuth } from '../acp/transport/ticket-transport';
+import { parseTokenHeaders } from '../acp/transport/token-endpoint';
 
 /**
  * Owns one runtime per configured connection. With the auto-connect preference
@@ -145,6 +146,8 @@ export class ConnectionService implements ConnectionHost {
     tokenUrl: string;
     tokenPath: string;
     expiresInPath: string;
+    /** The mint's request headers, one Name: value pair per line; '' sends none. */
+    tokenHeaders: string;
     fallbackMinutes: number | null;
   }): boolean {
     const ticketed = input.backend === 'ticket';
@@ -168,6 +171,7 @@ export class ConnectionService implements ConnectionHost {
       tokenUrl: tokenEndpoint ? input.tokenUrl.trim() : '',
       tokenPath: tokenEndpoint ? input.tokenPath.trim() : '',
       expiresInPath: tokenEndpoint ? input.expiresInPath.trim() : '',
+      tokenHeaders: tokenEndpoint ? input.tokenHeaders.trim() : '',
       fallbackMinutes:
         tokenEndpoint && typeof input.fallbackMinutes === 'number' && input.fallbackMinutes > 0
           ? input.fallbackMinutes
@@ -238,6 +242,7 @@ export class ConnectionService implements ConnectionHost {
         tokenUrl: config.tokenUrl,
         tokenPath: config.tokenPath ?? '',
         expiresInPath: config.expiresInPath ?? '',
+        tokenHeaders: parseTokenHeaders(config.tokenHeaders ?? '').headers,
         fallbackMinutes: config.fallbackMinutes ?? 0,
       };
     }

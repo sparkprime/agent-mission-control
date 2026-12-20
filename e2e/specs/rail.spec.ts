@@ -190,6 +190,31 @@ test.describe('rail and projects', () => {
     await settled(page, agent);
   });
 
+  test('a refresh that lists nothing empties the rail, an opened session included', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    // Opening a session is the harshest case: the open keeps a fallback row
+    // for it, and the fallback must not survive the agent's own report that
+    // the session is gone. The server has lost its sessions, so every
+    // `session/list` answers nothing.
+    await openSeededSession(page, agent);
+    await settled(page, agent);
+    agent.faults.respond('session/list', { sessions: [], nextCursor: null });
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await conn.actionsButton.click();
+    await menu(page).item('Refresh sessions').click();
+    // The empty listing is the agent's answer, not an error: the row stays
+    // connected, and no project or session it reported remains.
+    await expect(conn.row).toHaveAttribute('title', /Connected/);
+    await expect(conn.section.locator('div.proj-row')).toHaveCount(0);
+    await expect(conn.section.locator('a.session-row')).toHaveCount(0);
+    await settled(page, agent);
+  });
+
   test.describe('session row actions', () => {
     test('the menu offers open in a new tab, copy id and delete', async ({ page, agent }) => {
       await seed(page, agent);

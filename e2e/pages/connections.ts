@@ -98,6 +98,16 @@ export class ConnectionDialog {
     return this.root.locator('label.field', { hasText: 'Token URL' }).locator('.hint.danger-text');
   }
 
+  get tokenHeadersField(): Locator {
+    return this.root.getByLabel('Request headers');
+  }
+
+  get tokenHeadersErrorHint(): Locator {
+    return this.root
+      .locator('label.field', { hasText: 'Request headers' })
+      .locator('.hint.danger-text');
+  }
+
   /** The collapsed Advanced section: the ticket exchange's names, and the token endpoint's paths. */
   get advanced(): Locator {
     return this.root.locator('details.advanced');

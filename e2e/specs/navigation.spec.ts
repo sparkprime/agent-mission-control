@@ -167,7 +167,10 @@ test.describe('navigation and tabs', () => {
     await page2.close();
   });
 
-  test('a direct open of an unknown session id shows an error pane', async ({ page, agent }) => {
+  test('a direct open of an unknown session id shows an error pane, and no row survives it', async ({
+    page,
+    agent,
+  }) => {
     await seed(page, agent);
     const session = new SessionPage(page);
     // The URL addresses a session the agent does not know: the resume
@@ -177,6 +180,13 @@ test.describe('navigation and tabs', () => {
     );
     await expect(session.errorTitle).toContainText('Session not found on this agent');
     await expect(session.retryButton).toBeVisible();
+    // The open kept a fallback row for the id — the agent had never listed
+    // it — and the not-found retires it: expanding the connection shows no
+    // trace of a session the agent says is gone.
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await conn.expand();
+    await expect(conn.section.locator('a.session-row[href*="sess_does_not_exist"]')).toHaveCount(0);
     await settled(page, agent);
   });
 
