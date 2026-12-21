@@ -26,9 +26,10 @@ The tests themselves. Each file covers one feature area; each test is one small 
 | `attention`                             | what a hidden tab signals: title prefix, OS notification; the live favicon status badge                                                                                                                                                                                                  |
 | `security`                              | sanitisation, link hardening, remote-image gating, terminal output as text                                                                                                                                                                                                               |
 | `button-styles`                         | hover paint of the shared button primitives, in both themes                                                                                                                                                                                                                              |
+| `reduced-motion`                        | the reduced-motion override pinned by computed style: under `reduce` the busy spinner runs one cycle and stops rather than strobing at the display's frame rate                                                                                                                          |
 | `oracles`                               | proof that each generic oracle fires; not a feature area                                                                                                                                                                                                                                 |
 
-A new area gets a new file. `oracles` and `button-styles` are not feature areas: one proves the harness, the other pins computed styles. `scroll` and `prompt-nav` are split from `transcript` because they need a long appended history and raised long-task budgets.
+A new area gets a new file. `oracles`, `button-styles` and `reduced-motion` are not feature areas: one proves the harness, the others pin computed styles. `scroll` and `prompt-nav` are split from `transcript` because they need a long appended history and raised long-task budgets.
 
 ## Scenario kinds
 

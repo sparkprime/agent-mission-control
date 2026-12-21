@@ -902,11 +902,17 @@ kbd {
   border: 0;
 }
 
+/* Shortened rather than removed, so transition and animation events still
+   fire. Infinite animations are cut to a single iteration too: at this
+   duration one would cycle a thousand times a second, which the display
+   samples as a strobe — a busy spinner flashing at the frame rate. Pinned by
+   e2e/specs/reduced-motion.spec.ts. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.001s !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.001s !important;
   }
 }

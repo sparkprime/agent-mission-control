@@ -19,7 +19,7 @@ Everything outside `app/`: what the browser loads first, and the styles every co
 Accessibility rules that live here rather than in a component:
 
 - Every focusable element gets the same visible `:focus-visible` outline.
-- `prefers-reduced-motion: reduce` cuts every transition and animation to almost no time, for all components at once, so components need no motion checks of their own. The durations are shortened rather than removed, so events such as `transitionend` still fire.
+- `prefers-reduced-motion: reduce` cuts every transition and animation to almost no time, for all components at once, so components need no motion checks of their own. The durations are shortened rather than removed, so events such as `transitionend` still fire. An infinite animation is cut to a single iteration as well: at the shortened duration it would cycle a thousand times a second, and the busy spinner would strobe at the display's frame rate instead of calming down.
 - `.sr-only` hides content visually while leaving it available to screen readers.
 
 `.entity` (a transcript row) uses `content-visibility: auto`, so rows scrolled out of view skip layout and paint. This keeps long transcripts cheap without a virtualised list.
