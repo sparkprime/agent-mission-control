@@ -703,6 +703,27 @@ test.describe('connections', () => {
     expect(await sessionKeys()).toEqual({});
   });
 
+  test('a rename shows in the rail and on the card without a navigation', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    const connections = new ConnectionsPage(page);
+    await page.goto('/settings');
+    await connections.card('fake-v2').editButton.click();
+    await connections.dialog.nameField.fill('renamed agent');
+    await connections.dialog.save.click();
+    await expect(connections.dialog.root).toBeHidden();
+    // The card list and the rail read the config signal, so both show the
+    // new name the moment it is saved; nothing navigates to re-render them.
+    await expect(connections.card('renamed agent').statusBadge).toHaveText(/ready/);
+    await expect(connections.card('fake-v2').root).toHaveCount(0);
+    const rail = new Rail(page);
+    await expect(rail.connection('renamed agent').nameLink).toHaveText('renamed agent');
+    await expect(rail.connection('fake-v2').row).toHaveCount(0);
+    await settled(page, agent);
+  });
+
   test("the rail's Edit… opens that connection's edit dialog", async ({ page, agent }) => {
     await seed(page, agent);
     await page.goto('/');

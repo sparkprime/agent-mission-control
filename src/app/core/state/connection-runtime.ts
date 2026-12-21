@@ -4,7 +4,7 @@
  * connection, in line with the shared document, and is the only writer of what
  * persists, which the runtime reaches through `ConnectionHost`.
  */
-import { computed, signal, type Signal } from '@angular/core';
+import { computed, signal, type Signal, type WritableSignal } from '@angular/core';
 import type {
   ActivityState,
   AuthMethod,
@@ -198,10 +198,15 @@ export class ConnectionRuntime {
    */
   readonly activityRevision = signal(0);
 
-  private configInternal: PersistedConnection;
-  /** The current persisted config; kept fresh by `applyConfig`. */
+  private readonly configInternal: WritableSignal<PersistedConnection>;
+  /**
+   * The current persisted config; kept fresh by `applyConfig`. A signal
+   * behind a getter (`adapter` is the same shape), so template readers — the
+   * rail row's name, the settings card — follow an edit the moment it lands,
+   * without a navigation to re-render them.
+   */
   get config(): PersistedConnection {
-    return this.configInternal;
+    return this.configInternal();
   }
 
   /**
@@ -271,7 +276,7 @@ export class ConnectionRuntime {
     config: PersistedConnection,
   ) {
     this.id = config.id;
-    this.configInternal = config;
+    this.configInternal = signal(config);
     this.subagents = new SubagentRegistry({
       cached: this.service.cachedSubagents(config.id),
       listedCwd: (sessionId) => this.sessions().find((s) => s.sessionId === sessionId)?.cwd ?? null,
@@ -333,10 +338,12 @@ export class ConnectionRuntime {
    * Take a config the service wrote — this tab or another — and follow its
    * lifecycle: a disabled connection shows its row instead of connecting, a
    * re-enabled one goes back to idle and connects at once if its rail row is
-   * open. A changed URL reaches the next connect.
+   * open. A changed URL reaches the next connect. The write is what the
+   * readers of `config` re-render on — the service's runtime array does not
+   * change with it — so a rename shows in the rail as soon as it is saved.
    */
   applyConfig(config: PersistedConnection): void {
-    this.configInternal = config;
+    this.configInternal.set(config);
     if (config.enabled === false) {
       this.status.set('disabled');
       this.reconnectCycleActive = false;
