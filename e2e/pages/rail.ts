@@ -145,6 +145,11 @@ export class RailProject {
     await toggle.click();
   }
 
+  /** The preview's "Show all (…) sessions" reveal. */
+  get showAll(): Locator {
+    return this.sessions.getByRole('button', { name: /Show all( \d+)? sessions/ });
+  }
+
   /** The project-level "Show older". */
   get showOlder(): Locator {
     return this.sessions.getByRole('button', { name: 'Show older' });

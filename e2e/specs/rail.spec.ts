@@ -152,6 +152,78 @@ test.describe('rail and projects', () => {
     await settled(page, agent);
   });
 
+  test('an expanded project previews its ten most recent sessions', async ({ page, agent }) => {
+    // A listing that carries a whole project in one answer, the way an
+    // agent without paging does: every count the rail states is exact.
+    const canned = Array.from({ length: 12 }, (_, i) => ({
+      sessionId: `canned-${i + 1}`,
+      cwd: '/home/user/many',
+      title: `Many ${String(i + 1).padStart(2, '0')}`,
+      updatedAt: new Date(Date.now() - (12 - i) * 60_000).toISOString(),
+    }));
+    agent.faults.respond('session/list', { sessions: canned, nextCursor: null });
+    await seed(page, agent);
+    await page.goto('/');
+    const conn = new Rail(page).connection('fake-v2');
+    await conn.expand();
+    const project = conn.project('many');
+    await project.expand();
+    // Ten rows, newest first, with a reveal that states the whole count.
+    await expect(project.rootRows).toHaveCount(10);
+    await expect(project.rootRows.first()).toContainText('Many 12');
+    await expect(project.showAll).toHaveText('Show all 12 sessions');
+    await project.showAll.click();
+    await expect(project.rootRows).toHaveCount(12);
+    await expect(project.showAll).toHaveCount(0);
+    await expect(project.showOlder).toHaveCount(0);
+    // The full view is a zoom, not a setting: collapse the project and it
+    // reopens at its preview.
+    await project.expandButton.click();
+    await project.expand();
+    await expect(project.rootRows).toHaveCount(10);
+    await settled(page, agent);
+  });
+
+  test('the open session stays visible outside the preview', async ({ page, agent }) => {
+    // Twelve sessions newer than every seed in this project but 'Fix auth
+    // bug': the seeded 'Write e2e test for permission prompts' sinks past
+    // the preview's ten rows, and the project still pages (the seeds page
+    // by five), so the rail cannot know a count for the reveal to state.
+    agent.addSessions(
+      'v2',
+      Array.from({ length: 12 }, (_, i) => ({
+        cwd: '/home/user/agent-mission-control',
+        title: `Newer seed ${String(i + 1).padStart(2, '0')}`,
+        minutesAgo: i + 1,
+      })),
+    );
+    await seed(page, agent);
+    await page.goto('/');
+    const conn = new Rail(page).connection('fake-v2');
+    await conn.expand();
+    const project = conn.project('agent-mission-control');
+    await project.expand();
+    await expect(project.rootRows).toHaveCount(10);
+    await expect(project.showAll).toHaveText('Show all sessions');
+    await project.showAll.click();
+    await expect(project.rootRows).toHaveCount(17);
+    // The full view is where the project's own pager belongs.
+    await expect(project.showOlder).toBeVisible();
+    // Open the oldest seeded session, then collapse the project: the
+    // preview returns with the open session's row appended to it.
+    await project.sessionRow('Write e2e test for permission prompts').click();
+    const session = new SessionPage(page);
+    await session.composer.textarea.waitFor({ state: 'visible' });
+    await project.expandButton.click();
+    await project.expand();
+    await expect(project.rootRows).toHaveCount(11);
+    const oldest = project.sessionRow('Write e2e test for permission prompts');
+    await expect(oldest).toBeVisible();
+    await expect(oldest).toHaveAttribute('aria-current', 'page');
+    await expect(project.rootRows.nth(10)).toContainText('Write e2e test for permission prompts');
+    await settled(page, agent);
+  });
+
   test('a failing session list at load is graceful', async ({ page, agent }) => {
     await seed(page, agent);
     agent.faults.error('session/list', { code: -32000, message: 'oracle: list is down' });

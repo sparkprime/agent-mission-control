@@ -23,6 +23,22 @@ import type { Project } from '../../core/state/project-index';
 type RailRow = Project['roots'][number];
 
 /**
+ * How many root rows an expanded project previews. The full view is one
+ * click away (`RailProject.showAll`), so the tree stays scannable beside a
+ * project with hundreds of sessions; why the full view is transient is in
+ * `docs/decisions/rail-project-preview.md`.
+ */
+const PREVIEW_ROOTS = 10;
+
+/** The row shows this session, or a nested subagent child of it. */
+function rowHas(row: RailRow, sessionId: string): boolean {
+  return (
+    row.session.sessionId === sessionId ||
+    row.children.some((child) => child.sessionId === sessionId)
+  );
+}
+
+/**
  * `RailProject` is one project node with its session rows; `Rail` is the
  * whole tree, one section per connection, plus the footer.
  */
@@ -63,7 +79,7 @@ type RailRow = Project['roots'][number];
     </div>
     @if (expanded()) {
       <div class="sessions" role="group">
-        @for (root of project().roots; track root.session.sessionId) {
+        @for (root of visibleRoots(); track root.session.sessionId) {
           <div class="session-item" role="none">
             @if (root.children.length > 0) {
               <button
@@ -157,7 +173,12 @@ type RailRow = Project['roots'][number];
             </div>
           }
         }
-        @if (runtime().hasMoreForProject(project().cwd)) {
+        @if (previewsMore()) {
+          <button type="button" class="show-older" (click)="showAll()">
+            {{ showAllLabel() }}
+          </button>
+        }
+        @if (fullyShown() && runtime().hasMoreForProject(project().cwd)) {
           <button
             type="button"
             class="show-older"
@@ -310,6 +331,45 @@ class RailProject {
   readonly color = computed(() => colorFor(this.project().cwd));
   readonly initial = computed(() => (this.project().label.trim()[0] ?? '?').toUpperCase());
   readonly expanded = computed(() => this.runtime().isProjectExpanded(this.project().cwd));
+  /** The full view, once `showAll` zoomed the preview out to every loaded row. */
+  readonly fullyShown = computed(() => this.runtime().isProjectFullyShown(this.project().cwd));
+  /**
+   * The rows an expanded project shows: every loaded row when fully shown,
+   * otherwise the preview — with the row of the session this tab has open
+   * (or of the parent a subagent it has open nests under) appended when
+   * the preview would cut it, so the reveal on opening a session always
+   * lands on a visible row.
+   */
+  readonly visibleRoots = computed(() => {
+    const roots = this.project().roots;
+    if (this.fullyShown() || roots.length <= PREVIEW_ROOTS) return roots;
+    const preview = roots.slice(0, PREVIEW_ROOTS);
+    const active = this.activeSessionId();
+    if (active !== null && !preview.some((row) => rowHas(row, active))) {
+      const activeRow = roots.find((row) => rowHas(row, active));
+      if (activeRow) return [...preview, activeRow];
+    }
+    return preview;
+  });
+  /** Whether the preview hides rows — or known older pages — that can be revealed. */
+  readonly previewsMore = computed(() => {
+    const project = this.project();
+    return (
+      !this.fullyShown() &&
+      (project.roots.length > PREVIEW_ROOTS || this.runtime().hasMoreForProject(project.cwd))
+    );
+  });
+  /**
+   * The reveal's label: an exact count only when the project's listing
+   * holds every session, because older pages on the agent would make a
+   * count a guess.
+   */
+  readonly showAllLabel = computed(() => {
+    const project = this.project();
+    return this.runtime().hasMoreForProject(project.cwd)
+      ? 'Show all sessions'
+      : `Show all ${project.roots.length} sessions`;
+  });
   readonly activeSessionId = computed(() => {
     const open = this.sessionStore.current();
     return open && open.connection.id === this.runtime().id ? open.sessionId : null;
@@ -499,6 +559,11 @@ class RailProject {
   }): string {
     const title = session.title || `Untitled (${session.sessionId.slice(0, 8)})`;
     return session.updatedAt ? `${title}\n${fullTime(session.updatedAt)}` : title;
+  }
+
+  /** Zoom the project's rows from the preview to everything loaded. */
+  showAll(): void {
+    this.runtime().setProjectFullyShown(this.project().cwd, true);
   }
 
   toggle(event: Event): void {

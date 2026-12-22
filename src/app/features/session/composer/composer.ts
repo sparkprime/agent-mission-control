@@ -32,12 +32,17 @@
  * "Stopping…" is bounded because no end will be reported. Whether the
  * user may send during a turn depends on the agent: on ACP v2 the agent
  * queues the prompt in order and the message carries a "queued" badge; on v1
- * the input is disabled while running, with an explanation. For a subagent
- * child "running" comes from the association, and the input stays disabled.
+ * the send is refused while it works, with an explanation under the
+ * input. For a subagent child "running" comes from the association, and the
+ * send stays refused.
  *
- * **Disabled states** are always explained under the input: no session,
- * reconnecting, session unavailable or still loading, agent needs
- * authentication, subagent child, or a v1 agent mid-turn.
+ * **A blocked send never locks the input.** The draft is the browser's to
+ * keep, so the next message can be typed while the agent works: Enter
+ * neither sends nor clears it, and the buffered words go out the moment the
+ * agent is ready — at a reported idle, or right after a Stop. Only a locked
+ * state disables the input itself, and each is explained under it: no
+ * session, reconnecting, session unavailable or still loading, agent needs
+ * authentication, subagent child.
  *
  * **Images.** Offered only when the agent advertises image prompts; otherwise
  * the attach button is hidden, paste and drop are ignored, and a hint says
@@ -78,7 +83,7 @@ const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/web
   imports: [Icon, ConfigBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="composer" [class.disabled]="disabledReason()">
+    <div class="composer" [class.disabled]="lockedReason()">
       @if (attachments().length > 0) {
         <div class="thumbs">
           @for (attachment of attachments(); track attachment.id) {
@@ -136,7 +141,7 @@ const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/web
           (paste)="onPaste($event)"
           (drop)="onDrop($event)"
           (dragover)="$event.preventDefault()"
-          [disabled]="!!disabledReason()"
+          [disabled]="!!lockedReason()"
           aria-label="Message"
         ></textarea>
       </div>
@@ -470,8 +475,11 @@ export class Composer {
   );
   readonly acceptTypes = computed(() => ACCEPTED_IMAGE_TYPES.join(','));
 
-  /** Why the input is disabled; always shown to the user, never silent. */
-  readonly disabledReason = computed<string | null>(() => {
+  /**
+   * Why the input is locked: typing itself is impossible, so sending is too.
+   * Always shown to the user, never silent.
+   */
+  readonly lockedReason = computed<string | null>(() => {
     const open = this.open();
     if (!open) return 'No active session.';
     if (open.model.phase() === 'disconnected') return 'Reconnecting…';
@@ -483,6 +491,17 @@ export class Composer {
     if (child) {
       return 'This is a subagent session — send instructions through its parent.';
     }
+    return null;
+  });
+
+  /**
+   * Why nothing can be sent, always shown under the input: a lock, or a
+   * running turn on an agent that cannot queue. A blocked send never locks
+   * the input — the draft waits in it for the agent to be ready.
+   */
+  readonly disabledReason = computed<string | null>(() => {
+    const locked = this.lockedReason();
+    if (locked) return locked;
     if (this.running() && !this.open()?.connection.capabilities()?.queuedPrompts) {
       return 'This agent cannot receive a prompt while it is working.';
     }

@@ -12,3 +12,4 @@ Things the app is meant to grow into and does not do yet. This is intent, not do
 - **Other attachments.** Images are supported. Embedded resources (needs the `embeddedContext` capability) and audio (needs `audio`) are not. The composer's attachments are a list of content blocks, so these slot in without a redesign.
 - **A per-connection protocol-version override.** Only needed if a real harness mishandles version negotiation.
 - **Installable as a PWA.**
+- **A session finder.** A search over every connection's listed sessions — recent first, matched by title, naming the connection and project — so a session is found without knowing which project holds it. The rail's per-project preview keeps the tree scannable; a finder reaches beyond the tree.

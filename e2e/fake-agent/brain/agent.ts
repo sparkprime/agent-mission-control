@@ -258,6 +258,30 @@ export abstract class FakeAgent {
     this.sessions.delete(sessionId);
   }
 
+  /**
+   * Control: seed more listed sessions into a working directory — rows with
+   * no turns, openable but empty — so a spec can size a project's listing.
+   * Listed like the seeded ones: paged, newest first by `updatedAt`.
+   */
+  debugAddSessions(sessions: { cwd: string; title: string; minutesAgo?: number }[]): void {
+    for (const { cwd, title, minutesAgo = 0 } of sessions) {
+      const sessionId = `sess_seed_${Math.random().toString(36).slice(2, 10)}`;
+      this.sessions.set(sessionId, {
+        sessionId,
+        cwd,
+        title,
+        updatedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+        history: [],
+        config: {},
+        running: false,
+        childParent: null,
+        childRunning: false,
+        cancelRequested: false,
+        usageLiveOnly: false,
+      });
+    }
+  }
+
   /** Control: script `turns` demo turns into a session's replay history. */
   debugAppendHistory(sessionId: string, turns: number): void {
     const session = this.sessions.get(sessionId);

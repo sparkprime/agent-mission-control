@@ -136,7 +136,10 @@ test.describe('composer and turns', () => {
     await settled(page, agent);
   });
 
-  test('a v1 agent explains why sending is disabled while it works', async ({ page, agent }) => {
+  test('a v1 agent blocks the send while it works and buffers the draft', async ({
+    page,
+    agent,
+  }) => {
     await seed(page, agent, { connections: [{ profile: 'v1' }] });
     await page.goto('/');
     await openSeededSession(page, agent, { profile: 'v1', connectionName: 'fake-v1' });
@@ -145,9 +148,49 @@ test.describe('composer and turns', () => {
     await expect(session.composer.disabledNote).toContainText(
       'cannot receive a prompt while it is working',
     );
-    await expect(session.composer.textarea).toBeDisabled();
-    await session.permission.option('Allow once').click();
+    // The send waits; the input does not. The next message is typed ahead as
+    // a draft, and Enter neither sends nor clears it.
     await expect(session.composer.textarea).toBeEnabled();
+    await session.composer.type('typed ahead');
+    await session.composer.textarea.press('Enter');
+    await expect(session.composer.textarea).toHaveValue('typed ahead');
+    expect(agent.log.count('session/prompt')).toBe(1);
+    // The turn ends, the block lifts, and the buffered words go out.
+    await session.permission.option('Allow once').click();
+    await expect(session.composer.disabledNote).toHaveCount(0);
+    await session.composer.send.click();
+    await session.permission.option('Allow once').click();
+    await expect(session.composer.send).toBeVisible();
+    const second = agent.log
+      .entries()
+      .filter((entry) => entry.dir === 'in' && entry.method === 'session/prompt')
+      .at(-1);
+    expect(
+      (second?.params as { prompt?: { text?: string }[] } | undefined)?.prompt?.[0]?.text,
+    ).toBe('typed ahead');
+    await settled(page, agent);
+  });
+
+  test('stop ends a v1 turn and the buffered draft sends right after', async ({ page, agent }) => {
+    await seed(page, agent, { connections: [{ profile: 'v1' }] });
+    await page.goto('/');
+    await openSeededSession(page, agent, { profile: 'v1', connectionName: 'fake-v1' });
+    const session = new SessionPage(page);
+    await session.composer.send_('a turn to stop');
+    // The next message is buffered while the turn runs…
+    await session.composer.type('buffered for after the stop');
+    await session.composer.stop.click();
+    await expect(session.composer.stop).toHaveText(/Stopping/);
+    // The fake keeps running to its permission; answer it and the turn ends.
+    await session.permission.option('Allow once').click();
+    await expect(session.composer.send).toBeVisible();
+    // …and Stop leaves it in the input, ready to go out immediately.
+    await expect(session.composer.textarea).toHaveValue('buffered for after the stop');
+    await session.composer.send.click();
+    await session.permission.option('Allow once').click();
+    await expect(session.composer.send).toBeVisible();
+    expect(agent.log.count('session/cancel')).toBe(1);
+    expect(agent.log.count('session/prompt')).toBe(2);
     await settled(page, agent);
   });
 

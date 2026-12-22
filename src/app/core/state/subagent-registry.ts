@@ -21,10 +21,9 @@ import { SessionModel } from './session.model';
  * **Sources.** `announced` (a `subagent_update` on the parent) outranks the
  * others: it upgrades an association learned any other way, and only an
  * announced child is opened as a passive model. `extension` (opencode's child
- * envelope) and `inferred` (a parent's tool call whose recorded input or output
- * names another session of this connection) are otherwise equal, and the first
- * to arrive stands. Inference needs nothing from the agent, so any agent that
- * records where it delegated gets nesting, but it can never grant controls.
+ * envelope) can also confirm an `inferred` link for the same parent. Inference
+ * reads a delegation tool's arguments or result; a session reference from
+ * another tool does not establish ownership.
  * Whatever the source, a child keeps the first parent it was given, and a
  * patch that would create a cycle is ignored.
  *
@@ -62,6 +61,7 @@ export class SubagentRegistry {
 
   private readonly replaying = new Set<string>();
   private readonly childModels = new Map<string, SessionModel>();
+  private readonly delegationCalls = new Map<string, Map<string, string | null>>();
   private disposed = false;
 
   constructor(
@@ -165,7 +165,7 @@ export class SubagentRegistry {
       if (assoc && assoc.source === 'announced') this.childModelFor(assoc).apply(body);
     }
     if (body.t === 'subagent') this.applyPatch(body.parentSessionId || sessionId, body.patch);
-    if (body.t === 'tool') this.infer(sessionId, body.patch);
+    if (body.t === 'tool') this.infer(sessionId, body.id, body.patch);
     if (body.t === 'activity' && this.associations().has(sessionId)) {
       // v2 mirrors a child's own `state_update` in the parent's announcement;
       // both reports are applied idempotently, so either may land first.
@@ -181,7 +181,7 @@ export class SubagentRegistry {
 
   /**
    * Applies one subagent patch (announcement, envelope status or inference).
-   * Ownership is durable and only an announcement upgrades the source. A patch
+   * Ownership is durable and explicit reports supersede inference. A patch
    * that changes nothing (an envelope update re-asserting a known association)
    * is a no-op: no signal write, no persistence, no re-render.
    */
@@ -207,7 +207,7 @@ export class SubagentRegistry {
           state: null,
           source: patch.source,
         };
-    if (patch.source === 'announced') next.source = 'announced';
+    if (patch.source === 'announced' || next.source === 'inferred') next.source = patch.source;
     if ('title' in patch) next.title = patch.title ?? null;
     if ('description' in patch) next.description = patch.description ?? null;
     if ('cwd' in patch) next.cwd = patch.cwd ?? null;
@@ -227,6 +227,7 @@ export class SubagentRegistry {
 
   /** Open a session's replay window: its children's patches are history until `replayComplete`. */
   beginReplay(sessionId: string): void {
+    this.delegationCalls.delete(sessionId);
     this.replaying.add(sessionId);
   }
 
@@ -238,6 +239,7 @@ export class SubagentRegistry {
   /** Replay windows belong to requests in flight on a socket; a dead socket has none. */
   clearReplays(): void {
     this.replaying.clear();
+    this.delegationCalls.clear();
   }
 
   /** The passive model for an announced child, created on first use. */
@@ -297,19 +299,38 @@ export class SubagentRegistry {
   dispose(): void {
     this.disposed = true;
     this.childModels.clear();
+    this.delegationCalls.clear();
   }
 
-  private infer(parentSessionId: string, patch: ToolCallPatch): void {
-    const rawInput = patch.rawInput as unknown;
-    const refs = [...sessionRefsIn(rawInput), ...sessionRefsIn(patch.rawOutput as unknown)];
-    const description = (rawInput as { description?: unknown } | null | undefined)?.description;
-    const title = typeof description === 'string' ? description : undefined;
+  private infer(parentSessionId: string, callId: string, patch: ToolCallPatch): void {
+    let calls = this.delegationCalls.get(parentSessionId);
+    if (patch.name === 'subagent' || patch.name === 'task') {
+      if (!calls) {
+        calls = new Map();
+        this.delegationCalls.set(parentSessionId, calls);
+      }
+      if (!calls.has(callId)) calls.set(callId, null);
+    } else if (patch.name !== undefined) {
+      calls?.delete(callId);
+    }
+    if (!calls?.has(callId)) return;
+
+    const description = (patch.rawInput as { description?: unknown } | null)?.description;
+    if (typeof description === 'string') calls.set(callId, description);
+    const title = calls.get(callId);
+    const refs = [...sessionRefsIn(patch.rawInput), ...sessionRefsIn(patch.rawOutput)];
     for (const ref of new Set(refs)) {
       if (!ref || ref === parentSessionId) continue;
       const existing = this.associations().get(ref);
-      if (existing && existing.source === 'announced') continue;
-      this.applyPatch(parentSessionId, { sessionId: ref, source: 'inferred', title });
+      if (existing && existing.source !== 'inferred') continue;
+      const patch: SubagentPatch = { sessionId: ref, source: 'inferred' };
+      if (title != null) patch.title = title;
+      this.applyPatch(parentSessionId, patch);
     }
+    if (patch.status === 'completed' || patch.status === 'failed' || patch.status === 'cancelled') {
+      calls.delete(callId);
+    }
+    if (!calls.size) this.delegationCalls.delete(parentSessionId);
   }
 
   /**

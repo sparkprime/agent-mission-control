@@ -745,6 +745,17 @@ export class FakeAgentServer {
   }
 
   /**
+   * Seed more listed sessions into a profile's brain (rows with no turns;
+   * see `FakeAgent.debugAddSessions`), before the app connects or after.
+   */
+  addSessions(
+    profile: Profile,
+    sessions: { cwd: string; title: string; minutesAgo?: number }[],
+  ): void {
+    this.brain(profile).debugAddSessions(sessions);
+  }
+
+  /**
    * Control: from now on the session's usage reports are live-only, never
    * recorded into replay history — a harness that never replays usage. Call
    * before the reports are sent; seeded sessions already recorded theirs.

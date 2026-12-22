@@ -389,10 +389,8 @@ export interface SessionSummary {
  * - `announced` — an ACP `subagent_update` on the parent.
  * - `extension` — the agent's own child-session envelope
  *   (`opencode/session/child_update`), which carries the same facts.
- * - `inferred` — a tool call on the parent whose recorded input/output names
- *   another session of this connection. Generic inference, not a vendor
- *   special case; the association it produces is display-only until an
- *   announcement upgrades it.
+ * - `inferred` — a delegation tool call on the parent whose recorded
+ *   input/output identifies the child. An explicit report can confirm it.
  */
 export type SubagentSource = 'announced' | 'extension' | 'inferred';
 

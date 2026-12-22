@@ -52,7 +52,7 @@ Applied to inbound requests in `wire.ts`, per method:
 
 A fault is sticky until `reset()` or its `once` scope, and applies to all sockets of all profiles unless the `Scope` narrows it to a profile or to the `'first'`/`'second'` socket of a profile. `{ socket: 'first' }` with `respond('initialize', ...)` is how the negotiation branches are reached. `dropSockets` closes every live socket now, or the socket on which a given method next arrives (once). `refuseConnections` makes the server refuse upgrades, the "agent is down" case, while test control keeps working.
 
-`push` sends a `session/update` to every socket that opened the session, and `request` sends an agent-initiated request (permission, elicitation) on the socket that opened it. They cover whatever the brain's keyword-driven turns do not. `usageLiveOnly` flags a session to stop recording its usage reports into history — a harness that reports usage live but never replays it, for the browser-side usage cache.
+`push` sends a `session/update` to every socket that opened the session, and `request` sends an agent-initiated request (permission, elicitation) on the socket that opened it. They cover whatever the brain's keyword-driven turns do not. `usageLiveOnly` flags a session to stop recording its usage reports into history — a harness that reports usage live but never replays it, for the browser-side usage cache. `addSessions` seeds more listed sessions into a profile's brain — rows without turns — so a spec can size a project's listing.
 
 ## Log, caps and in-flight tracking
 

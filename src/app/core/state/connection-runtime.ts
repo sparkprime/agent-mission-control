@@ -228,6 +228,16 @@ export class ConnectionRuntime {
   private reconnectCycleActive = false;
   private readonly projectCursors = new Map<string, string | null>();
   /**
+   * Projects whose rail rows are fully shown rather than previewed, keyed
+   * by `normalizeCwd`. In memory on purpose, where every other rail
+   * expansion flag persists: a full view is a zoom the user asked for
+   * once, and it ends where the asking context ends — the project
+   * collapsing (`setProjectExpanded` clears the entry) or this tab
+   * reloading — so no project can flood the rail for good. Cleared with
+   * the session list it describes (`discardSessionList`).
+   */
+  private readonly fullyShownProjects = signal<ReadonlySet<string>>(new Set());
+  /**
    * Sessions created or opened in this tab that the agent has never listed:
    * rows this tab keeps alive on its own (see `addLocalSession`). A listing
    * that includes one retires its fallback (`confirmListedSessions`).
@@ -1026,6 +1036,23 @@ export class ConnectionRuntime {
 
   setProjectExpanded(cwd: string, expanded: boolean): void {
     this.service.setProjectExpanded(this.id, cwd, expanded);
+    // A collapsed project forgets its full view: reopening starts at the
+    // preview, so the rail never re-floods on its own.
+    if (!expanded) this.setProjectFullyShown(cwd, false);
+  }
+
+  /** Whether an expanded project shows every loaded root row, not its preview. */
+  isProjectFullyShown(cwd: string): boolean {
+    return this.fullyShownProjects().has(normalizeCwd(cwd));
+  }
+
+  setProjectFullyShown(cwd: string, shown: boolean): void {
+    const key = normalizeCwd(cwd);
+    const next = new Set(this.fullyShownProjects());
+    if (shown === next.has(key)) return;
+    if (shown) next.add(key);
+    else next.delete(key);
+    this.fullyShownProjects.set(next);
   }
 
   /** Whether a parent session's subagent children are expanded in this tab. */
@@ -1081,6 +1108,7 @@ export class ConnectionRuntime {
   private discardSessionList(): void {
     this.sessions.set([]);
     this.projectCursors.clear();
+    this.fullyShownProjects.set(new Set());
   }
 
   /**

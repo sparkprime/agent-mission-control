@@ -26,6 +26,7 @@ Mission Control talks to agents over the [Agent Client Protocol](https://agentcl
 - **The transcript is not virtualised.** Every entity is in the DOM and `content-visibility: auto` keeps off-screen ones cheap, so scroll restore, prompt navigation and find-in-page keep working (`docs/decisions/transcript-not-virtualized.md`).
 - **Syntax highlighting uses Shiki's JavaScript engine,** so the CSP needs no `wasm-unsafe-eval` (`docs/decisions/shiki-js-engine.md`).
 - **One session per view.** A navigable tree of every session on the left, one session on the right. Several sessions at once means several browser tabs, and session rows are real links so that works natively.
+- **An expanded project previews its ten most recent sessions.** Hundreds of sessions per project made the tree unscannable beside its siblings; the full view is one click in, one collapse out, and never persists (`docs/decisions/rail-project-preview.md`).
 - **`session/list` is the one hard requirement.** Projects are derived from listed sessions, so an agent that cannot list them is refused at connection time. Every other method is optional.
 - **A session is created only by an explicit New session action,** never as a side effect of navigating. Clicking a connection or a project opens a browse pane instead.
 - **No project concept of our own.** ACP has none. A project is a distinct working directory on a connection, derived from the sessions the agent lists.

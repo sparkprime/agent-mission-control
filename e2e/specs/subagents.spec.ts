@@ -1,7 +1,7 @@
 import { test, expect, settled } from '../fixtures';
 import { seed } from '../support/seed';
 import { Rail } from '../pages/rail';
-import { SessionPage } from '../pages/session';
+import { SessionPage, Transcript } from '../pages/session';
 import { openSeededSession } from '../pages/flows';
 import { menu } from '../pages/menu';
 
@@ -363,6 +363,39 @@ for (const profile of ['v2', 'v1'] as const) {
 
 for (const profile of ['v1', 'v2'] as const) {
   test.describe(`opencode-style subagents (${profile})`, () => {
+    test('an existing session mentioned in a lookup stays writable', async ({ page, agent }) => {
+      const cwd = '/home/user/agent-mission-control';
+      const title = 'Independent session';
+      agent.addSessions(profile, [{ cwd, title }]);
+      await seed(page, agent, { connections: [{ profile }] });
+      await page.goto('/');
+      const parent = await openSeededSession(page, agent, { profile });
+      const project = new Rail(page).connection(`fake-${profile}`).project('agent-mission-control');
+      const independent = project.rootRows.filter({ hasText: title });
+      const href = await independent.getAttribute('href');
+      const sessionId = href?.match(/\/s\/([^/?]+)/)?.[1];
+      expect(sessionId).toBeTruthy();
+
+      agent.push(parent.sessionId, {
+        sessionUpdate: profile === 'v2' ? 'tool_call_update' : 'tool_call',
+        toolCallId: 'call_lookup',
+        name: 'execute',
+        title: 'Look up session',
+        status: 'pending',
+      });
+      agent.push(parent.sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call_lookup',
+        status: 'completed',
+        rawOutput: { session: { sessionID: sessionId } },
+      });
+      const session = new SessionPage(page);
+      await expect(new Transcript(page).toolCallRow('Look up session')).toBeVisible();
+      await independent.click();
+      await expect(session.composer.textarea).toBeEnabled();
+      await settled(page, agent);
+    });
+
     test('a delegated child nests by inference and stays loadable', async ({ page, agent }) => {
       await seed(page, agent, { connections: [{ profile }] });
       await page.goto('/');

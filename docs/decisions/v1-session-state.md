@@ -56,7 +56,7 @@ handles every session that is not the adapter's own turn:
   15 while the newest observed tool call was still non-terminal, since a tool
   can run quietly for a long time. The check runs on a timer and again on any
   non-evidence update. Inference never reaches `idle`: nothing observed says
-  the work ended, and `idle` unlocks the composer.
+  the work ended, and `idle` unlocks the send.
 - **Replay bracket.** While a session loads, replayed activity and evidence
   are the past and are ignored; what arrives after the replay's boundary
   describes now.
@@ -70,11 +70,11 @@ handles every session that is not the adapter's own turn:
 
 ### What the UI does with each state
 
-- `unknown` does not block the composer, and Stop hides until a refused prompt suggests work: an agent that never
-  reports, such as any v1 session mid-attach, must not disable it forever. A
+- `unknown` does not block the send, and Stop hides until a refused prompt suggests work: an agent that never
+  reports, such as any v1 session mid-attach, must not block it forever. A
   prompt sent into work the client cannot see is answered by the agent —
-  queued or refused — which is recoverable in a way a permanently disabled
-  composer is not.
+  queued or refused — which is recoverable in a way a permanently blocked
+  send is not.
 - A prompt the agent refuses while the state is `unknown` or `idle` is
   evidence the agent is busy with work this tab cannot see: v1 takes no prompt
   during work, so the refusal is the agent's own report. The composer's button
@@ -83,8 +83,10 @@ handles every session that is not the adapter's own turn:
   the same purpose. The cancel's outcome is unobservable, so its "Stopping…" is
   bounded at a few seconds; the next send shows whether it took, and a second
   refusal offers Stop again.
-- Inferred `running` does block it: v1 does not accept prompts during work, so
-  the composer says why. The rail marks the row from the same record.
+- Inferred `running` blocks the send: v1 accepts no prompt during work, so
+  the composer says why while the input keeps taking the next message as a
+  draft, sent the moment the guess ends — the decay window, or a Stop whose
+  `session/cancel` ends it. The rail marks the row from the same record.
 - A subagent child reads its activity from its association, never from this
   inference; with no report it is "Activity unknown".
 - Whether a call is still running is a separate belief, marked rather than
@@ -96,8 +98,9 @@ handles every session that is not the adapter's own turn:
   composer is enabled; a prompt may meet a busy agent. Nothing separates this
   from a finished session.
 - **A turn that ends quietly in a tab that did not start it.** The end is never
-  seen, so the session stays inferred `running`, composer locked, until the
-  decay window passes or the user presses Stop.
+  seen, so the session stays inferred `running`, the send blocked and the
+  input buffering a draft, until the decay window passes or the user presses
+  Stop.
 - **Quiet but working.** A turn silent past the window reads `unknown` while it
   is still working.
 - **Stop's outcome is unobservable** for work this tab did not start. The UI
@@ -112,10 +115,10 @@ handles every session that is not the adapter's own turn:
 - **A transcript-diff heartbeat** (load twice, compare). A positive answer
   costs polling round trips and still cannot answer "not running"; the live
   stream answers the positive half for free.
-- **Treat `unknown` as working.** Blocks the composer forever against agents
+- **Treat `unknown` as working.** Blocks the send forever against agents
   that never report; the transcript heuristic's failure mode, again.
 - **Wait for `idle` after Stop on inferred work.** Never arrives; the button
-  and composer stay locked until the decay window.
+  stays Stop and the send stays blocked until the decay window.
 - **A protocol extension method.** Legal, but no v1 agent implements one, and
   v2 already carries `state_update` plus the resume snapshot.
   `docs/decisions/navigation-never-closes.md` collects the detach-shaped ideas
