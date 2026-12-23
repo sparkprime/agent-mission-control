@@ -28,12 +28,12 @@ content an unload loses is the queued images, and the browser's own
 `beforeunload` ask is the honest warning for them.
 
 **No sweep of drafts for vanished sessions.** A draft is cleared only when
-its session is known gone: sent, deleted from the rail, answered `session not
-found` on open, or its connection removed. Dropping drafts whose sessions
-are missing from `session/list` would delete live drafts against agents that
-list only messaged sessions, where a draft-holding session is
-indistinguishable from a deleted one. A stored draft no row points at is
-harmless.
+its session is known gone: sent, deleted from the rail or the session's own
+header, answered `session not found` on open, or its connection removed.
+Dropping drafts whose sessions are missing from `session/list` would delete
+live drafts against agents that list only messaged sessions, where a
+draft-holding session is indistinguishable from a deleted one. A stored draft
+no row points at is harmless.
 
 **Images stay in the tab's memory.** Base64 images in the shared document
 would eat the storage quota, and a cross-tab image queue is worth less than

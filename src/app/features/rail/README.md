@@ -16,6 +16,8 @@ The connection name and the project label name no session, so they link to the b
 
 Session rows are real `<a href>` links, so middle-click, ctrl/cmd-click and "open in new tab" work natively. This is how "several sessions at once" is done; the rail adds no handling for it. The row menu's "Open in new tab" opens the row's own link — built through the router, as `routerLink` builds `href`, so the deployment's base path (the Pages build mounts the app under one) is part of the URL — and the session header's menu opens the same URL for the session it heads.
 
+The row menu's Delete removes the session on the agent (`SessionStore.deletedOnAgent` clears what the browser kept for it). When the tab is viewing that session, the view goes to the project it ran in; a delete issued from anywhere else moves no view.
+
 ## Status glyph
 
 The glyph at the head of a connection row is also its status and expansion indicator. Shape carries the state and colour only reinforces it, so the rail is readable without colour: a chevron means connected (and shows expansion), a spinner means connecting, a key means authentication is required, and a slashed plug means not connected. An ✕ is never used, because it reads as a close button. Colour adds the flavour: red for failed, amber for authentication, dimmed for disabled. The row's tooltip and accessible label say what the glyph means and what a click does.

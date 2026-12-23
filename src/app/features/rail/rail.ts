@@ -508,6 +508,14 @@ class RailProject {
     );
   }
 
+  /**
+   * The row's project as a browse route: where the view goes when the row it
+   * names is deleted while being viewed.
+   */
+  projectBrowseLink(session: { sessionId: string; cwd: string }): unknown[] {
+    return ['/c', this.runtime().id, 'd', session.cwd || this.project().cwd];
+  }
+
   protected readonly relativeTime = relativeTime;
 
   sessionMenu(session: { sessionId: string; cwd: string }, event: Event): void {
@@ -544,8 +552,17 @@ class RailProject {
           if (!api || !confirm(question)) return;
           void api.remove(session.sessionId).then(() => {
             runtime.removeLocalSession(session.sessionId);
-            // The session is gone: its draft has nothing to come back to.
-            this.drafts.clear(runtime.id, session.sessionId);
+            this.sessionStore.deletedOnAgent(runtime.id, session.sessionId);
+            // The view follows only when it is on the deleted session, whose
+            // URL now addresses a session the agent no longer has: the
+            // project it ran in replaces it. A delete from anywhere else
+            // moves no view.
+            if (
+              this.router.url ===
+              this.router.serializeUrl(this.router.createUrlTree(this.sessionLink(session)))
+            ) {
+              void this.router.navigate(this.projectBrowseLink(session));
+            }
           });
         },
       },

@@ -95,6 +95,8 @@ export class SessionStore {
 
   private stopGrace: ReturnType<typeof setTimeout> | undefined;
   private readonly locallyCreated = new Set<string>();
+  /** Session ids this tab's delete actions have removed on the agent. */
+  private readonly deletedSessionIds = new Set<string>();
   private generation = 0;
 
   get(connId: string): ConnectionRuntime | undefined {
@@ -475,6 +477,25 @@ export class SessionStore {
   }
 
   /**
+   * A delete action removed the session on the agent: apply what follows
+   * from that. The draft is cleared — its session was the only place it had
+   * to come back to — and when the session is the open one, the tab's view
+   * of it is dropped: `release` spares it the empty-session delete (the
+   * agent no longer has it, and the `ask` preference would ask about
+   * deleting it twice), so opening its URL again reports the session not
+   * found instead of showing the stale model. The route is the caller's to
+   * fix: the store owns no routes.
+   */
+  deletedOnAgent(connectionId: string, sessionId: string): void {
+    this.deletedSessionIds.add(sessionId);
+    this.drafts.clear(connectionId, sessionId);
+    const open = this.current();
+    if (open?.sessionId !== sessionId) return;
+    this.release();
+    open.connection.dropHeldRequests(sessionId);
+  }
+
+  /**
    * Release the current session: drop the tab's view of it, leaving the
    * session itself running on the agent. Per ACP, `session/close` stops the
    * session's ongoing and background work, so nothing navigational sends it;
@@ -486,8 +507,10 @@ export class SessionStore {
    * one with a draft stays, because the session is the draft's place to come
    * back to, and so does one whose open did not complete (`openFailed`): its
    * empty model is the failure's artifact, not the agent's report of the
-   * session, and what the tab has not seen it does not know to be empty.
-   * Failures are ignored: release is best effort.
+   * session, and what the tab has not seen it does not know to be empty. A
+   * session this tab deleted on the agent (`deletedOnAgent`) is spared the
+   * delete: the agent no longer has it. Failures are ignored: release is
+   * best effort.
    */
   release(): void {
     const open = this.current();
@@ -513,9 +536,11 @@ export class SessionStore {
       !this.drafts.hasDraft(open.connection.id, open.sessionId);
     const mode = this.persistence.prefs().deleteEmptySessions;
     const canDelete = open.connection.capabilities()?.session.delete === true;
+    const deletedHere = this.deletedSessionIds.delete(open.sessionId);
     const shouldDelete =
       empty &&
       canDelete &&
+      !deletedHere &&
       (mode === 'always' || (mode === 'ask' && confirm('Delete this empty session?')));
     if (api && shouldDelete) {
       void api

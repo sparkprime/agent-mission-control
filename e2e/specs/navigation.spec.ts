@@ -3,12 +3,14 @@ import { seed } from '../support/seed';
 import { menu } from '../pages/menu';
 import { Rail } from '../pages/rail';
 import { SessionPage, Transcript } from '../pages/session';
+import { BrowsePage } from '../pages/browse';
 import { openSeededSession } from '../pages/flows';
 
 /**
  * Navigation and tabs: back/forward, session rows as real links, two
  * pages in one context against one agent, the open-in-new-tab actions
- * under the Pages mount, and unknown/deleted sessions.
+ * under the Pages mount, deleting the session in view, and
+ * unknown/deleted sessions.
  */
 test.describe('navigation and tabs', () => {
   test('back and forward move between open sessions', async ({ page, agent }) => {
@@ -208,6 +210,93 @@ test.describe('navigation and tabs', () => {
     // a resume — which fails: the agent no longer knows the session.
     await expect(session.errorTitle).toContainText(/Session not found|Could not open the session/);
     await settled(page, agent);
+  });
+
+  test('deleting the open session from its header returns the view to its project', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    const opened = await openSeededSession(page, agent, { title: 'Fix auth bug' });
+    const session = new SessionPage(page);
+    page.once('dialog', (dialog) => void dialog.accept());
+    await session.actionsButton.click();
+    await menu(page).item('Delete session').click();
+    // The project the session ran in is the nearest thing that still
+    // exists: pane and URL land on it, and no address of a session the
+    // agent no longer has stays in the location.
+    const browse = new BrowsePage(page);
+    await expect(browse.heading).toHaveText('Project');
+    await expect(browse.projectPath).toHaveText(opened.cwd);
+    await expect(page).toHaveURL(
+      new RegExp(`/c/${opened.connectionId}/d/${encodeURIComponent(opened.cwd)}$`),
+    );
+    await settled(page, agent);
+    expect(agent.log.count('session/delete')).toBe(1);
+    await expect(new Rail(page).connection('fake-v2').sessionRow('Fix auth bug')).toHaveCount(0);
+    // The store dropped the session too, not just the route: going back to
+    // its address is told it is gone, not shown the stale transcript as if
+    // the session lived.
+    await page.goBack();
+    await expect(session.errorTitle).toContainText('Session not found on this agent');
+    await settled(page, agent);
+  });
+
+  test('deleting the open session from the rail returns the view to its project', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    const opened = await openSeededSession(page, agent, { title: 'Fix auth bug' });
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    const project = conn.project('agent-mission-control');
+    const row = project.sessionRow('Fix auth bug');
+    page.once('dialog', (dialog) => void dialog.accept());
+    await row.hover();
+    await project.sessionActions('Fix auth bug').click();
+    await menu(page).item('Delete').click();
+    const browse = new BrowsePage(page);
+    await expect(browse.heading).toHaveText('Project');
+    await expect(browse.projectPath).toHaveText(opened.cwd);
+    await expect(page).toHaveURL(
+      new RegExp(`/c/${opened.connectionId}/d/${encodeURIComponent(opened.cwd)}$`),
+    );
+    await expect(row).toHaveCount(0);
+    await settled(page, agent);
+    expect(agent.log.count('session/delete')).toBe(1);
+  });
+
+  test('deleting a session the tab is not viewing leaves the view alone', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    const opened = await openSeededSession(page, agent, { title: 'Fix auth bug' });
+    // Another project's session, deleted from the rail while the tab shows
+    // a different one. `openSeededSession` expands only the project of
+    // the session it opens, so this one's project opens here.
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    const other = conn.project('ui');
+    await other.expand();
+    const row = other.sessionRow('Refactor transcript rendering');
+    page.once('dialog', (dialog) => void dialog.accept());
+    await row.hover();
+    await other.sessionActions('Refactor transcript rendering').click();
+    await menu(page).item('Delete').click();
+    await expect(row).toHaveCount(0);
+    // The view stays where it was: only the deleted session's own view
+    // follows it.
+    const session = new SessionPage(page);
+    await expect(page).toHaveURL(new RegExp(`/s/${opened.sessionId}$`));
+    await expect(session.crumb('Fix auth bug')).toBeVisible();
+    await expect(session.composer.textarea).toBeVisible();
+    await settled(page, agent);
+    expect(agent.log.count('session/delete')).toBe(1);
   });
 
   test('a deep link opens the session from its URL alone, without a list lookup', async ({

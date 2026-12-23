@@ -73,6 +73,7 @@ test.describe('token endpoint authentication', () => {
     // first one set: the browser sends its credentials to the endpoint, the
     // one requirement the corp sign-in cannot work without.
     agent.faults.dropSockets('now');
+    await expect(conn.row).toHaveAttribute('title', /reconnecting/i);
     await expect(conn.row).toHaveAttribute('title', /Connected/);
     await settled(page, agent);
     expect(agent.tokens.issued()).toBe(2);
@@ -291,6 +292,7 @@ test.describe('token endpoint authentication', () => {
     await settled(page, agent);
     expect(agent.tokens.issued()).toBe(1);
     agent.faults.dropSockets('now');
+    await expect(conn.row).toHaveAttribute('title', /reconnecting/i);
     await expect(conn.row).toHaveAttribute('title', /Connected/);
     await settled(page, agent);
     expect(agent.tokens.issued()).toBe(2);
@@ -322,6 +324,7 @@ test.describe('token endpoint authentication', () => {
     await settled(page, agent);
     expect(agent.tokens.issued()).toBe(1);
     agent.faults.dropSockets('now');
+    await expect(conn.row).toHaveAttribute('title', /reconnecting/i);
     await expect(conn.row).toHaveAttribute('title', /Connected/);
     await settled(page, agent);
     // One token served both sockets; only the ticket was fetched again.
@@ -357,6 +360,7 @@ test.describe('token endpoint authentication', () => {
     // The stated 1-second lifetime is inside the holding margin, so the
     // reconnect re-mints through the same paths.
     agent.faults.dropSockets('now');
+    await expect(conn.row).toHaveAttribute('title', /reconnecting/i);
     await expect(conn.row).toHaveAttribute('title', /Connected/);
     await settled(page, agent);
     expect(agent.tokens.issued()).toBe(2);

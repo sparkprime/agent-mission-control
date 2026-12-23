@@ -4,6 +4,7 @@ import type { FakeAgentServer } from '../fake-agent/server';
 import { seed } from '../support/seed';
 import { Rail, type RailProject } from '../pages/rail';
 import { SessionPage } from '../pages/session';
+import { BrowsePage } from '../pages/browse';
 import { menu } from '../pages/menu';
 
 /** A 1×1 PNG: the smallest image the picker accepts. */
@@ -18,8 +19,8 @@ const PIXEL_PNG = Buffer.from(
  * document and survives the reload, the other tabs and the leave that once
  * deleted its session out from under it. The queued images stay in the tab's
  * memory, and the unload asks before dropping them. Cleanup: the send that
- * makes the draft a message, the rail's delete, and a session the agent no
- * longer has.
+ * makes the draft a message, a delete from the rail or the session's own
+ * header, and a session the agent no longer has.
  */
 test.describe('drafts', () => {
   test('leaving with a draft keeps the session, and asks nothing', async ({ page, agent }) => {
@@ -132,6 +133,39 @@ test.describe('drafts', () => {
     // …and it did. The cleanup is user-invisible, so it is asserted from
     // the shared document itself.
     expect(await storedDraftCount(page)).toBe(0);
+    expect(agent.log.count('session/delete')).toBe(1);
+  });
+
+  test('deleting the open session from its header takes its draft with it', async ({
+    page,
+    agent,
+  }) => {
+    const { session, project } = await newDraftSession(page, agent, 'doomed words');
+    expect(await session.composer.textarea.inputValue()).toBe('doomed words');
+    const confirmations: string[] = [];
+    page.once('dialog', (dialog) => {
+      confirmations.push(dialog.message());
+      void dialog.accept();
+    });
+    await session.actionsButton.click();
+    await menu(page).item('Delete session').click();
+    // The header delete warns about the draft as the rail's does…
+    expect(confirmations[0]).toContain('unsent draft');
+    // …and the view lands on the deleted session's project, the draft gone
+    // with the session. The cleanup is user-invisible, so it is asserted
+    // from the shared document itself.
+    const browse = new BrowsePage(page);
+    await expect(browse.heading).toHaveText('Project');
+    await expect(browse.projectPath).toHaveText('/home/user/notes');
+    await expect(project.sessionRow('Untitled')).toHaveCount(0);
+    await settled(page, agent);
+    expect(await storedDraftCount(page)).toBe(0);
+    expect(agent.log.count('session/delete')).toBe(1);
+    // Opening another session releases the deleted one: the release must
+    // not delete it a second time on the agent.
+    await project.sessionRow('Summarize meeting notes').click();
+    await expect(session.crumb('Summarize meeting notes')).toBeVisible();
+    await settled(page, agent);
     expect(agent.log.count('session/delete')).toBe(1);
   });
 

@@ -179,6 +179,10 @@ test.describe('rail and projects', () => {
     // The full view is a zoom, not a setting: collapse the project and it
     // reopens at its preview.
     await project.expandButton.click();
+    // The collapse must land before `expand()` reads the row's state, or
+    // its idempotence guard sees the project still open and skips the
+    // reopen.
+    await expect(project.rootRows).toHaveCount(0);
     await project.expand();
     await expect(project.rootRows).toHaveCount(10);
     await settled(page, agent);
@@ -215,6 +219,10 @@ test.describe('rail and projects', () => {
     const session = new SessionPage(page);
     await session.composer.textarea.waitFor({ state: 'visible' });
     await project.expandButton.click();
+    // The collapse must land before `expand()` reads the row's state, or
+    // its idempotence guard sees the project still open and skips the
+    // reopen.
+    await expect(project.rootRows).toHaveCount(0);
     await project.expand();
     await expect(project.rootRows).toHaveCount(11);
     const oldest = project.sessionRow('Write e2e test for permission prompts');
@@ -257,6 +265,10 @@ test.describe('rail and projects', () => {
     // being blanked by a partial one.
     agent.faults.error('session/list', { code: -32000, message: 'oracle: page 2 failed' });
     await conn.expandButton.click();
+    // The collapse must land before `expand()` reads the row's state, or
+    // its idempotence guard sees the connection still open, skips the
+    // re-expand — and the refresh the test drives with it.
+    await expect(conn.section).toHaveAttribute('aria-expanded', 'false');
     await conn.expand();
     await expect(project.sessions.locator('a.session-row')).toHaveCount(5);
     await settled(page, agent);

@@ -54,6 +54,7 @@ import {
 import { Router, RouterLink } from '@angular/router';
 import { SessionStore } from '../../../core/state/session.store';
 import { ConnectionService } from '../../../core/state/connection.service';
+import { DraftStore } from '../../../core/state/drafts';
 import { Icon } from '../../../ui/icon';
 import { MenuService } from '../../../ui/menu';
 import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
@@ -285,6 +286,7 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
 export class SessionHeader {
   private readonly sessionStore = inject(SessionStore);
   private readonly connections = inject(ConnectionService);
+  private readonly drafts = inject(DraftStore);
   private readonly menuService = inject(MenuService);
   private readonly router = inject(Router);
   private readonly location = inject(Location);
@@ -552,11 +554,19 @@ export class SessionHeader {
               ? 'a subagent session'
               : 'not supported',
         action: () => {
-          if (!confirm('Delete this session on the agent?')) return;
+          const question = this.drafts.hasDraft(open.connection.id, open.sessionId)
+            ? 'Delete this session on the agent? Its unsent draft goes with it.'
+            : 'Delete this session on the agent?';
+          if (!confirm(question)) return;
           const api = open.connection.sessionApi();
           if (!api) return;
           void api.remove(open.sessionId).then(() => {
             open.connection.removeLocalSession(open.sessionId);
+            this.sessionStore.deletedOnAgent(open.connection.id, open.sessionId);
+            // This view is the deleted session's own: the project it ran in
+            // replaces a URL that addresses a session the agent no longer
+            // has.
+            void this.router.navigate(['/c', open.connection.id, 'd', open.cwd]);
             void this.connections.get(open.connection.id)?.refresh();
           });
         },
