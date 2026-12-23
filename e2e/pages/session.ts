@@ -166,6 +166,17 @@ export class SessionPage {
     return this.page.getByRole('button', { name: 'Session actions' });
   }
 
+  /**
+   * The header's New session link, which starts the next session in the
+   * open session's project. Scoped to the header because the rail's project
+   * rows carry a link of the same name.
+   */
+  get newSessionLink(): Locator {
+    return this.page
+      .locator('app-session-header')
+      .getByRole('link', { name: 'New session in this project' });
+  }
+
   /** A rename failure surfaced next to the crumbs. */
   get renameError(): Locator {
     return this.page.locator('app-session-header').getByRole('alert');

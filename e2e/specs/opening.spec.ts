@@ -7,8 +7,8 @@ import { openSeededSession } from '../pages/flows';
 import type { Profile } from '../fake-agent/wire';
 
 /**
- * Opening a session: rail click, deep link, new session in a project,
- * the expected RPC set, and the failure paths.
+ * Opening a session: rail click, deep link, a new session from the rail
+ * or the session header's +, the expected RPC set, and the failure paths.
  */
 test.describe('opening a session', () => {
   test('clicking a rail row replays the session', async ({ page, agent }) => {
@@ -139,6 +139,36 @@ test.describe('opening a session', () => {
     await expect(session.composer.textarea).toBeEnabled();
     // The new session appears in the rail under its project, as the open
     // (active) row.
+    await expect(project.sessions.locator('a.session-row.active')).toContainText('Untitled');
+    await settled(page, agent);
+    expect(agent.log.count('session/new', mark)).toBe(1);
+  });
+
+  test("the header's + starts the next session in the open session's project", async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    const open = await openSeededSession(page, agent, { title: 'Fix auth bug' });
+    const session = new SessionPage(page);
+    // A real link, so a middle-click's new tab is the browser's to open —
+    // and it is addressed to this project: the open session's own
+    // connection and cwd, on the one route that creates a session.
+    await expect(session.newSessionLink).toHaveAttribute(
+      'href',
+      `/c/${open.connectionId}/d/${encodeURIComponent(open.cwd)}/new`,
+    );
+    const mark = agent.log.mark();
+    await session.newSessionLink.click();
+    await expect(session.crumb('Untitled')).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/d/${encodeURIComponent(open.cwd)}/s/`));
+    // The rail shows the new session as the open row under the same project.
+    const rail = new Rail(page);
+    const conn = rail.connection(open.connectionName);
+    await conn.expand();
+    const project = conn.project(open.cwd.split('/').filter(Boolean).pop() ?? '');
+    await project.expand();
     await expect(project.sessions.locator('a.session-row.active')).toContainText('Untitled');
     await settled(page, agent);
     expect(agent.log.count('session/new', mark)).toBe(1);

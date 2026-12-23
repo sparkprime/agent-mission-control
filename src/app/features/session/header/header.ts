@@ -1,7 +1,8 @@
 /**
  * The strip above the transcript: breadcrumb (connection › project folder ›
- * title), context usage, activity pill and an actions menu. Holds no session
- * state beyond the rename editor.
+ * title), context usage, activity pill, an actions menu, and a link that
+ * starts the next session in this project. Holds no session state beyond the
+ * rename editor.
  *
  * **Title.** It follows `session_info_update`. An explicit `null` from the agent
  * clears it (shown as "Untitled"); only an omitted title falls back to the
@@ -32,6 +33,12 @@
  * session shows its last stop reason when it has one. A pending request counts
  * as Needs input even if the agent has not said so. For a subagent child the
  * pill follows the association's report (see the README one level up).
+ *
+ * **New session.** The "+" at the far right is a link, not a click handler:
+ * it addresses the open session's own connection and `cwd` on the one route
+ * that creates a session (`new-session.page.ts`), so a click starts the next
+ * session in this project and middle-click or ctrl-click opens that
+ * creation in a new tab.
  */
 import { Location } from '@angular/common';
 import {
@@ -44,7 +51,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { SessionStore } from '../../../core/state/session.store';
 import { ConnectionService } from '../../../core/state/connection.service';
 import { Icon } from '../../../ui/icon';
@@ -53,7 +60,7 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
 
 @Component({
   selector: 'app-session-header',
-  imports: [Icon],
+  imports: [RouterLink, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="head">
@@ -133,6 +140,14 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
       <button type="button" class="icon-btn" aria-label="Session actions" (click)="menu($event)">
         <app-icon name="more" [size]="16" />
       </button>
+      <a
+        class="icon-btn"
+        [routerLink]="newSessionLink()"
+        aria-label="New session in this project"
+        title="New session"
+      >
+        <app-icon name="plus" [size]="16" />
+      </a>
     </div>
   `,
   styles: `
@@ -361,6 +376,17 @@ export class SessionHeader {
     const cwd = this.open()?.cwd ?? '';
     const parts = cwd.split(/[\\/]/).filter(Boolean);
     return parts[parts.length - 1] ?? cwd;
+  });
+
+  /**
+   * The "+" link's route: the open session's own connection and `cwd` on the
+   * one route that creates a session, so the next session starts in this
+   * project. `open()` is null only where the header does not render; the
+   * fallback keeps the link well-formed regardless.
+   */
+  readonly newSessionLink = computed(() => {
+    const open = this.open();
+    return open ? ['/c', open.connection.id, 'd', open.cwd, 'new'] : ['/'];
   });
 
   /** Context usage, shown once the agent has reported a size. */
