@@ -1,15 +1,19 @@
 import type { Locator, Page } from '@playwright/test';
 
-/** The add-project dialog: a path field and the Create session action that opens a session there. */
+/** The new-session dialog: choose a directory and create a session there. */
 export class AddProjectDialog {
   constructor(readonly page: Page) {}
 
   get root(): Locator {
-    return this.page.getByRole('dialog', { name: 'Add project' });
+    return this.page.getByRole('dialog', { name: /^New session on / });
   }
 
   get pathField(): Locator {
-    return this.root.getByLabel(/Absolute path/);
+    return this.root.getByRole('textbox', { name: "Working directory on the agent's host" });
+  }
+
+  get directorySuggestions(): Locator {
+    return this.root.getByRole('group', { name: 'Known directories:' }).getByRole('button');
   }
 
   get create(): Locator {

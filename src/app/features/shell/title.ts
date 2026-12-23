@@ -92,7 +92,7 @@ export class PageTitle {
       case 'settings':
         return 'Settings';
       case 'settings/add-project/:connectionId':
-        return 'Add project';
+        return 'New session';
       default:
         return null; // the landing route has no leaf
     }

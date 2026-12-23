@@ -12,7 +12,7 @@ The left-hand tree of every connection, its projects and their sessions. It owns
 
 Settings is not linked from the rail: the shell's brand row owns the Settings link, so the tree takes the rail's full height.
 
-The connection name and the project label name no session, so they link to the browse pane and never create anything; see `features/browse`. The "+" and "Add project" actions go to `/c/:id/d/:cwd/new` (`features/session`) and `features/projects`.
+The connection name and the project label name no session, so they link to the browse pane and never create anything; see `features/browse`. The project "+" starts a session in that project's directory via `/c/:id/d/:cwd/new` (`features/session`). The connection's "New session in…" opens the directory picker (`features/projects`).
 
 Session rows are real `<a href>` links, so middle-click, ctrl/cmd-click and "open in new tab" work natively. This is how "several sessions at once" is done; the rail adds no handling for it. The row menu's "Open in new tab" opens the row's own link — built through the router, as `routerLink` builds `href`, so the deployment's base path (the Pages build mounts the app under one) is part of the URL — and the session header's menu opens the same URL for the session it heads.
 

@@ -280,7 +280,7 @@ test.describe('opening a session', () => {
     expect(agent.log.count('session/delete')).toBe(0);
   });
 
-  test('a dropped session/new response surfaces in the add-project dialog', async ({
+  test('a dropped session/new response surfaces in the new-session dialog', async ({
     page,
     agent,
   }) => {
@@ -289,7 +289,7 @@ test.describe('opening a session', () => {
     const rail = new Rail(page);
     const conn = rail.connection('fake-v2');
     await conn.expand();
-    await conn.addProjectButton.click();
+    await conn.newSessionInButton.click();
     // The side effect happens (the session exists on the agent) but the
     // answer is lost: the 30 s create timeout surfaces in the dialog,
     // waited out in real time.

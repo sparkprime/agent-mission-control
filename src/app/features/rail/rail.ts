@@ -72,7 +72,7 @@ function rowHas(row: RailRow, sessionId: string): boolean {
         class="icon-btn new-session"
         [routerLink]="newSessionLink()"
         aria-label="New session in this project"
-        title="New session"
+        title="New session in this project"
       >
         <app-icon name="plus" [size]="12" />
       </a>
@@ -694,8 +694,8 @@ class RailProject {
                 }
                 @default {
                   <div class="row-add">
-                    <button type="button" class="add-btn" (click)="addProject(runtime)">
-                      <app-icon name="plus" [size]="11" /> Add project
+                    <button type="button" class="add-btn" (click)="newSessionIn(runtime)">
+                      <app-icon name="plus" [size]="11" /> New session in…
                     </button>
                   </div>
                   @if (runtime.listing() && runtime.projects().length === 0) {
@@ -975,7 +975,7 @@ export class Rail {
     ]);
   }
 
-  addProject(runtime: ConnectionRuntime): void {
+  newSessionIn(runtime: ConnectionRuntime): void {
     void this.router.navigate(['/settings', 'add-project', runtime.id]);
   }
 

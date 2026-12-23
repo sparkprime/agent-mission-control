@@ -21,38 +21,44 @@ import { Icon } from '../../ui/icon';
       class="modal"
       role="dialog"
       aria-modal="true"
-      aria-label="Add project"
+      aria-labelledby="new-session-title"
       cdkTrapFocus
       cdkTrapFocusAutoCapture
     >
       <div class="dialog-head">
         <app-icon name="folder" [size]="15" />
-        <span class="dialog-title">Add project on {{ connection()?.config.name ?? '…' }}</span>
+        <span class="dialog-title" id="new-session-title">
+          New session on {{ connection()?.config.name ?? '…' }}
+        </span>
         <button type="button" class="icon-btn" (click)="close()" aria-label="Close">
           <app-icon name="x" [size]="14" />
         </button>
       </div>
       <div class="dialog-body">
         <label class="field">
-          <span class="label-text">Absolute path on the agent's host</span>
+          <span class="label-text" id="working-directory-label">
+            Working directory on the agent's host
+          </span>
           <input
             class="input mono"
+            aria-labelledby="working-directory-label"
+            aria-describedby="working-directory-hint"
             [value]="path()"
             (input)="path.set($any($event.target).value)"
             placeholder="/home/user/project"
             cdkFocusInitial
           />
-          <span class="hint">
-            The UI cannot verify the directory exists — if the path is wrong, the agent will reject
-            the new session and the error appears here.
+          <span class="hint" id="working-directory-hint">
+            Enter an absolute path. If this directory already has sessions on this connection, the
+            new session joins them in the sidebar.
           </span>
           @if (error(); as err) {
             <span class="hint danger-text">{{ err }}</span>
           }
         </label>
         @if (suggestions().length > 0) {
-          <div class="suggestions">
-            <span class="faint">Known paths on other connections:</span>
+          <div class="suggestions" role="group" aria-labelledby="known-directories-label">
+            <span class="faint" id="known-directories-label">Known directories:</span>
             @for (suggestion of suggestions(); track suggestion) {
               <button
                 type="button"
@@ -132,10 +138,13 @@ export class AddProjectPage {
     return id ? this.connections.get(id) : undefined;
   });
 
-  /** The cwds already seen on any connection, including this one. */
+  /** Known working directories, with this connection's paths first. */
   readonly suggestions = computed(() => {
+    const current = this.connection();
+    const runtimes = this.connections.runtimes().filter((runtime) => runtime !== current);
+    if (current) runtimes.unshift(current);
     const seen = new Set<string>();
-    for (const runtime of this.connections.runtimes()) {
+    for (const runtime of runtimes) {
       for (const session of runtime.sessions()) {
         seen.add(session.cwd);
       }

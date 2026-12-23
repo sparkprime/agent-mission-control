@@ -41,7 +41,7 @@ test.describe('rail and projects', () => {
     const rail = new Rail(page);
     const conn = rail.connection('fake-v2');
     await conn.expand();
-    await conn.addProjectButton.click();
+    await conn.newSessionInButton.click();
     const dialog = new AddProjectDialog(page);
     await dialog.fill('/home/user/demo/notes');
     await dialog.create.click();
@@ -59,6 +59,37 @@ test.describe('rail and projects', () => {
     await expect(conn.project('user/notes').node).toBeVisible();
     await expect(conn.project('demo/notes').node).toBeVisible();
     await settled(page, agent);
+  });
+
+  test('the directory picker shows this connection first and reuses an existing project', async ({
+    page,
+    agent,
+  }) => {
+    const otherPath = '/home/user/elsewhere';
+    const notesPath = '/home/user/notes';
+    agent.addSessions('v1', [{ cwd: otherPath, title: 'Elsewhere' }]);
+    await seed(page, agent, {
+      connections: [
+        { profile: 'v1', expanded: true },
+        { profile: 'v2', expanded: true },
+      ],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    await expect(rail.connection('fake-v1').project('elsewhere').node).toBeVisible();
+    const conn = rail.connection('fake-v2');
+    const notes = conn.project('notes');
+    await expect(notes.node).toBeVisible();
+
+    await conn.newSessionInButton.click();
+    const dialog = new AddProjectDialog(page);
+    await expect(dialog.directorySuggestions).toHaveCount(4);
+    await expect(dialog.directorySuggestions.last()).toHaveText(otherPath);
+    await dialog.directorySuggestions.filter({ hasText: notesPath }).click();
+    await expect(dialog.pathField).toHaveValue(notesPath);
+    await dialog.create.click();
+    await expect(new SessionPage(page).composer.textarea).toBeEnabled();
+    await expect(notes.sessionRow('Untitled')).toHaveAttribute('aria-current', 'page');
   });
 
   test('project expansion persists across reload', async ({ page, agent, allow }) => {
@@ -119,7 +150,7 @@ test.describe('rail and projects', () => {
     const conn = rail.connection('fake-v2');
     await conn.expand();
     await expect(conn.section.locator('div.proj-row')).toHaveCount(0);
-    await expect(conn.addProjectButton).toBeVisible();
+    await expect(conn.newSessionInButton).toBeVisible();
     await settled(page, agent);
   });
 
@@ -243,7 +274,7 @@ test.describe('rail and projects', () => {
     // stuck, no crash.
     await expect(conn.row).toHaveAttribute('title', /Connected/);
     await expect(conn.section.locator('div.proj-row')).toHaveCount(0);
-    await expect(conn.addProjectButton).toBeVisible();
+    await expect(conn.newSessionInButton).toBeVisible();
     await settled(page, agent);
   });
 

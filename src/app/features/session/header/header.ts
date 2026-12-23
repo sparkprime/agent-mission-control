@@ -145,7 +145,7 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
         class="icon-btn"
         [routerLink]="newSessionLink()"
         aria-label="New session in this project"
-        title="New session"
+        title="New session in this project"
       >
         <app-icon name="plus" [size]="16" />
       </a>

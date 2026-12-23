@@ -72,8 +72,8 @@ export class RailConnection {
     return new RailProject(this.page, this.section, label);
   }
 
-  get addProjectButton(): Locator {
-    return this.section.getByRole('button', { name: 'Add project' });
+  get newSessionInButton(): Locator {
+    return this.section.getByRole('button', { name: 'New session in…' });
   }
 
   get loadingIndicator(): Locator {
