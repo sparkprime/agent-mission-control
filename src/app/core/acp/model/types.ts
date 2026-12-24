@@ -254,6 +254,7 @@ export interface MessageEntity {
   local: boolean;
   /** True when queued behind a running turn on a v2 agent. */
   queued: boolean;
+  deliveryUnconfirmed?: boolean;
   streaming: boolean;
 }
 

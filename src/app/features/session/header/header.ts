@@ -443,7 +443,7 @@ export class SessionHeader {
   readonly pillLabel = computed(() => {
     const open = this.open();
     if (!open) return '';
-    if (open.model.phase() === 'disconnected') return 'Reconnecting…';
+    if (open.model.phase() === 'disconnected') return 'Activity unknown';
     if (this.stopping()) return 'Stopping…';
     const child = this.childOf();
     if (child) {

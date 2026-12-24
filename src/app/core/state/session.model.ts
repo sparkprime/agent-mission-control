@@ -360,6 +360,46 @@ export class SessionModel {
     this.timeline.set(this.timeline().filter((k) => k !== key));
   }
 
+  markPromptUnconfirmed(localId: string): void {
+    const entry = this.entitySignals.get(`message:user:${localId}`);
+    if (!entry) return;
+    const message = entry();
+    if (message.kind === 'message') entry.set({ ...message, deliveryUnconfirmed: true });
+  }
+
+  /** Keep interrupted sends unless the replay shows the prompt in its expected place. */
+  keepUnconfirmedPrompts(previous: SessionModel): void {
+    const previousKeys = previous.timeline();
+    const interrupted = previousKeys.filter((key) => {
+      const message = previous.entity(key)?.();
+      return message?.kind === 'message' && message.deliveryUnconfirmed;
+    });
+    if (interrupted.length === 0) return;
+
+    const replayedKeys = this.timeline();
+    const replayedPrompts = replayedKeys.filter((key) => key.startsWith('message:user:'));
+    const prompts = previousKeys.filter((key) => key.startsWith('message:user:'));
+    const unresolved: string[] = [];
+    for (const key of interrupted) {
+      const position = prompts.indexOf(key);
+      const prior = position === 0 ? -1 : replayedPrompts.indexOf(prompts[position - 1]);
+      const replayed = this.entity(replayedPrompts[prior + 1])?.();
+      const message = previous.entity(key)?.();
+      if (message?.kind !== 'message') continue;
+      if (
+        (position === 0 || prior !== -1) &&
+        replayed?.kind === 'message' &&
+        JSON.stringify(replayed.content) === JSON.stringify(message.content)
+      ) {
+        continue;
+      }
+      this.entitySignals.set(key, signal<Entity>(message));
+      this.timelineKeys.add(key);
+      unresolved.push(key);
+    }
+    if (unresolved.length) this.timeline.set([...replayedKeys, ...unresolved]);
+  }
+
   /**
    * Rename a local message to the id the agent gave it. If the agent's own
    * copy already arrived, the local one is dropped (keeping its content when
@@ -410,6 +450,7 @@ export class SessionModel {
    */
   markDisconnected(): void {
     this.phase.set('disconnected');
+    this.pending.set([]);
     const now = Date.now();
     for (const sig of this.entitySignals.values()) {
       const entity = sig();

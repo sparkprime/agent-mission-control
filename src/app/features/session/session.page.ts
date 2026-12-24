@@ -7,10 +7,10 @@
  * The route carries the session's full address — connection, working
  * directory, session id — so nothing is looked up to open it.
  *
- * While the connection is down the open session stays on screen under a
- * "read-only" banner; the composer and header explain the state themselves.
+ * The last complete transcript stays on screen during recovery. The rail
+ * shows automatic reconnects; the session only shows a banner on failure.
  */
-import { ChangeDetectionStrategy, Component, effect, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { SessionStore } from '../../core/state/session.store';
@@ -27,7 +27,7 @@ import { AttentionService } from './attention';
   imports: [RouterLink, SessionHeader, Transcript, Composer, PlanPanel, WorkStrip, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (sessionStore.openError(); as error) {
+    @if (initialError(); as error) {
       <div class="pane-error">
         <app-icon name="error" [size]="20" />
         <h2>{{ error.title }}</h2>
@@ -41,10 +41,17 @@ import { AttentionService } from './attention';
       </div>
     } @else if (sessionStore.current(); as open) {
       <div class="session">
-        @if (open.model.phase() === 'disconnected') {
-          <div class="banner warn" role="status">
-            <span class="spinner"></span> Reconnecting… the session is read-only until the
-            connection returns.
+        @if (recoveryError(); as error) {
+          <div class="banner">
+            <span class="grow" role="alert"
+              >{{ error.title }}
+              @if (error.detail) {
+                — {{ error.detail }}
+              }
+            </span>
+            @if (open.connection.status() !== 'disabled') {
+              <button type="button" class="btn small" (click)="retry()">Retry</button>
+            }
           </div>
         }
         <app-session-header />
@@ -110,6 +117,31 @@ export class SessionPage {
   private readonly route = inject(ActivatedRoute);
   readonly sessionStore = inject(SessionStore);
   private readonly attention = inject(AttentionService);
+
+  protected readonly initialError = computed(() => {
+    const error = this.sessionStore.openError();
+    return error?.keepSession ? null : error;
+  });
+
+  protected readonly recoveryError = computed(() => {
+    const error = this.sessionStore.openError();
+    if (error?.keepSession) return error;
+    const open = this.sessionStore.current();
+    if (!open || open.model.phase() === 'ready') return null;
+    switch (open.connection.status()) {
+      case 'error':
+        return { title: 'Could not reconnect', detail: open.connection.errorText() };
+      case 'auth-required':
+        return {
+          title: 'Authentication required',
+          detail: 'See the Connections section of Settings.',
+        };
+      case 'disabled':
+        return { title: 'Connection disabled' };
+      default:
+        return null;
+    }
+  });
 
   private readonly params = toSignal(this.route.paramMap, {
     initialValue: this.route.snapshot.paramMap,

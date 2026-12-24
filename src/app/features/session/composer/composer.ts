@@ -178,7 +178,7 @@ const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/web
           [class.stop]="stoppable()"
           (click)="stoppable() ? stop() : send()"
           [disabled]="stoppable() ? stopping() || !canStop() : !canSend()"
-          [title]="actionTitle()"
+          [title]="model().phase() === 'disconnected' ? 'Session reconnecting' : actionTitle()"
         >
           @if (stopping()) {
             <span class="spinner"></span>
@@ -459,7 +459,9 @@ export class Composer {
    * suspicion must not lock the composer.
    */
   readonly stoppable = computed(
-    () => this.running() || this.stopping() || this.sessionStore.suspectedBusy(),
+    () =>
+      this.model().phase() === 'ready' &&
+      (this.running() || this.stopping() || this.sessionStore.suspectedBusy()),
   );
   readonly actionTitle = computed(() => {
     if (!this.stoppable()) return '';
@@ -482,7 +484,6 @@ export class Composer {
   readonly lockedReason = computed<string | null>(() => {
     const open = this.open();
     if (!open) return 'No active session.';
-    if (open.model.phase() === 'disconnected') return 'Reconnecting…';
     if (open.model.phase() === 'error') return 'Session unavailable.';
     if (open.model.phase() === 'replaying') return 'Loading session…';
     if (open.connection.status() === 'auth-required')
@@ -502,6 +503,7 @@ export class Composer {
   readonly disabledReason = computed<string | null>(() => {
     const locked = this.lockedReason();
     if (locked) return locked;
+    if (this.model().phase() === 'disconnected') return null;
     if (this.running() && !this.open()?.connection.capabilities()?.queuedPrompts) {
       return 'This agent cannot receive a prompt while it is working.';
     }
@@ -527,7 +529,11 @@ export class Composer {
 
   canSend(): boolean {
     const draft = this.draft();
-    return (draft.trim().length > 0 || this.attachments().length > 0) && !this.disabledReason();
+    return (
+      this.model().phase() === 'ready' &&
+      (draft.trim().length > 0 || this.attachments().length > 0) &&
+      !this.disabledReason()
+    );
   }
 
   draft(): string {

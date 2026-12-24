@@ -256,9 +256,18 @@ test.describe('session activity across views and reconnects', () => {
     // The socket drops mid-turn. The turn may or may not survive on the agent
     // — v1 has no way to ask — so the reconnect's reopen says so.
     agent.faults.dropSockets('now');
-    await expect(session.banner).toContainText('Reconnecting');
-    await expect(session.banner).toBeHidden({ timeout: 20_000 });
+    await expect(new Rail(page).connection('fake-v1').row).toHaveAttribute(
+      'title',
+      /reconnecting/i,
+    );
+    await expect(new Rail(page).connection('fake-v1').row).toHaveAttribute('title', /Connected/, {
+      timeout: 20_000,
+    });
     await expect(session.activityPill).toHaveText('Activity unknown');
+
+    await expect(page.getByText('Delivery unconfirmed')).toBeVisible();
+    await expect(session.composer.sendErrorBadge).toHaveCount(0);
+    expect(agent.log.count('session/prompt')).toBe(1);
 
     // Live work evidence answers what the protocol could not.
     agent.push(sessionId, {

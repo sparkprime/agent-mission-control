@@ -87,10 +87,8 @@ import { ConnectionManager } from '../connections/connection-manager';
             [value]="prefs().deleteEmptySessions"
             (change)="set('deleteEmptySessions', $any($event.target).value)"
           >
-            <option value="always">
-              Delete on leave (recommended, where the agent supports it)
-            </option>
-            <option value="ask">Ask before deleting</option>
+            <option value="always">Delete on leave (where the agent supports it)</option>
+            <option value="ask">Ask before deleting (recommended)</option>
             <option value="never">Never delete</option>
           </select>
         </label>

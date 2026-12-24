@@ -51,11 +51,23 @@ export interface OpenSession {
   /**
    * Opening did not complete — the connect or the load failed, or the socket
    * dropped mid-replay. The model is then empty because nothing arrived, not
-   * because the agent reported an empty session: `release` will not delete
-   * the session on its word, and `open` re-opens rather than skipping the
-   * session as one already shown.
+   * because the agent reported an empty session — `cleanup` stays false, so
+   * no leave-cleanup can act on it — and `open` re-opens rather than
+   * skipping the session as one already shown.
    */
   openFailed: boolean;
+  /**
+   * Leave-cleanup may delete this session on release. True only for an
+   * unlaunched session — this tab created it (recorded at `session/new`),
+   * this tab never prompted it, and a replay the agent answered with
+   * nothing said nobody else typed into it either — or for this tab's own
+   * record of a session it created and never loaded. Every other open — in
+   * flight, failed, resumed without history, or a session this tab did not
+   * create — holds false, so an open that knows nothing can never read as
+   * an empty session. `release` re-checks what has happened since before
+   * deleting.
+   */
+  cleanup: boolean;
   /**
    * The ids of the local user messages this tab sent and the agent has not
    * acknowledged yet, oldest first: an agent that queues prompts can hold
@@ -74,7 +86,9 @@ export class SessionStore {
 
   readonly current = signal<OpenSession | null>(null);
   /** Set when opening failed in a user-actionable way. */
-  readonly openError = signal<{ title: string; detail?: string } | null>(null);
+  readonly openError = signal<{ title: string; detail?: string; keepSession?: boolean } | null>(
+    null,
+  );
   /** Client-side "Stopping…" state after the user pressed Stop; cleared when the agent reports idle. */
   readonly stopping = signal(false);
   /**
@@ -98,6 +112,7 @@ export class SessionStore {
   /** Session ids this tab's delete actions have removed on the agent. */
   private readonly deletedSessionIds = new Set<string>();
   private generation = 0;
+  private reopening: OpenSession | null = null;
 
   get(connId: string): ConnectionRuntime | undefined {
     return this.connections.get(connId);
@@ -119,27 +134,52 @@ export class SessionStore {
     const alreadyOpen = this.current();
     if (
       alreadyOpen &&
-      !alreadyOpen.openFailed &&
       alreadyOpen.connection.id === connId &&
       alreadyOpen.sessionId === sessionId
     ) {
-      return; // this session is already the open one — a failed open is not
+      // This session is already the open one. A reconnect refires the
+      // route's effect while the kept model's replacement is on its way;
+      // that reopen owns the refire; releasing the kept model for a fresh
+      // open would drop the transcript the reconnect is there to keep and
+      // put a pending, unattested model in `current`.
+      if (!alreadyOpen.openFailed) return; // shown, or its replacement is opening
+      const pending = this.reopening;
+      if (
+        pending &&
+        pending.connection.id === connId &&
+        pending.sessionId === sessionId &&
+        !pending.openFailed
+      ) {
+        return; // the kept transcript's replacement is in flight
+      }
+      // The kept transcript's reopen failed: retry it in place, as Retry
+      // does, rather than through a fresh open that discards the model.
+      // Announced children are the ordinary path's to re-open.
+      const connection = this.connections.get(connId);
+      const association = connection?.subagents.associations().get(sessionId);
+      if (
+        connection &&
+        connection.config.enabled &&
+        !(association && association.source === 'announced')
+      ) {
+        await this.openWithCwd(connection, sessionId, cwd.trim(), alreadyOpen);
+        return;
+      }
     }
     this.openError.set(null);
     this.stopping.set(false);
     this.suspectedBusy.set(false);
     clearTimeout(this.stopGrace);
     this.renameError.set(null);
+    this.release();
     const connection = this.connections.get(connId);
     if (!connection || !connection.config.enabled) {
       this.openError.set({
         title: 'Connection not found',
         detail: 'The connection may have been removed.',
       });
-      this.current.set(null);
       return;
     }
-    this.release();
 
     // An announced subagent child cannot be loaded or resumed (the protocol
     // forbids both) and `session/list` does not return it. Its events arrive
@@ -177,6 +217,9 @@ export class SessionStore {
       generation: ++this.generation,
       prompted: false,
       openFailed: false,
+      // The passive model holds what has reached the client; its emptiness
+      // is "nothing announced yet", not the agent's report.
+      cleanup: false,
       pendingLocalIds: [],
     };
     const superseded = this.current();
@@ -204,7 +247,10 @@ export class SessionStore {
     connection: ConnectionRuntime,
     sessionId: string,
     cwd: string,
+    previous?: OpenSession,
   ): Promise<void> {
+    const visible = previous?.model.replayed() ? previous : undefined;
+    this.openError.set(null);
     // The cached usage report seeds the model; the agent's own reports,
     // replayed or live, overwrite it.
     const cached = this.connections.cachedUsage(connection.id, sessionId);
@@ -229,8 +275,11 @@ export class SessionStore {
       cwd,
       model,
       generation: ++this.generation,
-      prompted: false,
+      prompted: previous?.prompted ?? false,
       openFailed: false,
+      // Never true on construction: the emptiness is attested by the
+      // replay's answer, not by the open having been sent.
+      cleanup: false,
       pendingLocalIds: [],
     };
     // A reopen (reconnect, retry) detaches the superseded session's listeners
@@ -238,46 +287,61 @@ export class SessionStore {
     // wholesale. The old model's requests died with the socket — the asks
     // failed on the agent's side — so they are not held: nothing could
     // answer them.
-    const superseded = this.current();
+    const superseded = this.reopening ?? this.current();
     if (superseded) {
       superseded.unsubscribe?.();
       superseded.unsubscribe = undefined;
     }
-    this.current.set(open);
+    if (visible) {
+      this.reopening = open;
+      visible.openFailed = true; // The last visible history is not authority to delete on leave.
+    } else {
+      this.current.set(open);
+    }
     open.unsubscribe = this.attach(open, () => {
-      void this.openWithCwd(open.connection, open.sessionId, open.cwd);
+      void this.openWithCwd(connection, sessionId, cwd, this.current() ?? undefined);
     });
+
+    const stillOpening = () => (this.reopening ?? this.current()) === open;
+    const fail = (title: string, detail?: string) => {
+      if (!stillOpening()) return;
+      this.openError.set({ title, detail, keepSession: !!visible });
+      (visible ?? open).model.phase.set('error');
+      open.openFailed = true;
+    };
 
     try {
       await connection.ensureReady();
     } catch (err) {
-      this.openError.set({ title: 'Could not connect', detail: describeError(err) });
-      model.phase.set('error');
-      open.openFailed = true;
+      fail('Could not connect', describeError(err));
       return;
     }
+    if (!stillOpening()) return;
 
     const caps = connection.capabilities();
     const api = connection.sessionApi();
     if (!api || !caps) {
-      this.openError.set({ title: 'Connection is not ready' });
-      open.openFailed = true;
+      fail('Connection is not ready');
       return;
     }
 
-    connection.addLocalSession({
-      sessionId,
-      cwd,
-      title: null,
-      updatedAt: new Date().toISOString(),
-    });
+    if (!previous) {
+      connection.addLocalSession({
+        sessionId,
+        cwd,
+        title: null,
+        updatedAt: new Date().toISOString(),
+      });
+    }
 
     // A session created in this tab on an agent that cannot resume cannot be
     // reopened: keep the locally created, empty model.
     const canReopen = caps.session.resumeWithReplay || caps.session.resume;
-    if (this.locallyCreated.has(sessionId) && !canReopen) {
-      this.locallyCreated.delete(sessionId);
+    if (!previous && !canReopen && this.locallyCreated.delete(sessionId)) {
       model.publishReplay();
+      // This tab's own record: the session was created here and nothing
+      // has been loaded into it.
+      open.cleanup = true;
       this.reattachHeld(open);
       return;
     }
@@ -293,7 +357,16 @@ export class SessionStore {
         connection.beginActivityReplay(sessionId);
         try {
           const result = await api.openWithReplay(sessionId, cwd);
+          if (!stillOpening()) return;
           model.publishReplay();
+          // The moment of knowledge: the agent has just said what the
+          // session holds. Leave-cleanup eligibility is exactly "this tab
+          // created it, and nothing was ever typed into it": creation is
+          // recorded at `session/new`, this tab's prompts when they are
+          // sent, and the replay answering empty is the agent's word that
+          // nobody else typed either.
+          open.cleanup =
+            !open.prompted && this.locallyCreated.has(sessionId) && model.entityCount() === 0;
           if (result.configOptions) model.apply({ t: 'config', options: result.configOptions });
           if (result.commands) model.apply({ t: 'commands', commands: result.commands });
           this.reattachHeld(open);
@@ -305,6 +378,7 @@ export class SessionStore {
         connection.beginActivityReplay(sessionId);
         try {
           const result = await api.resumeWithoutReplay(sessionId, cwd);
+          if (!stillOpening()) return;
           model.publishReplay();
           if (result.configOptions) model.apply({ t: 'config', options: result.configOptions });
           if (result.commands) model.apply({ t: 'commands', commands: result.commands });
@@ -313,10 +387,16 @@ export class SessionStore {
           connection.endActivityReplay(sessionId);
         }
       } else {
-        this.openError.set({ title: 'This agent cannot reopen sessions' });
-        open.openFailed = true;
+        fail('This agent cannot reopen sessions');
+        return;
+      }
+      if (visible) {
+        model.keepUnconfirmedPrompts(visible.model);
+        this.reopening = null;
+        this.current.set(open);
       }
     } catch (err) {
+      if (!stillOpening()) return;
       if (isConnectionLost(err)) {
         // Truncated replay: discard the partial model; the reconnect path
         // reopens the session.
@@ -326,10 +406,7 @@ export class SessionStore {
         return;
       }
       if (isSessionNotFound(err)) {
-        this.openError.set({
-          title: 'Session not found on this agent',
-          detail: 'It may have been deleted.',
-        });
+        fail('Session not found on this agent', 'It may have been deleted.');
         // The session is gone: its draft has nothing to come back to, and the
         // fallback row this tab kept for it (a session the agent never
         // listed) has nothing left to reopen.
@@ -339,12 +416,9 @@ export class SessionStore {
         void connection.refresh();
         // Not-found is the agent's word — but a message match that can
         // misfire on a session the agent still has: no delete on its say-so.
-        open.openFailed = true;
         return;
       }
-      this.openError.set({ title: 'Could not open the session', detail: describeError(err) });
-      model.phase.set('error');
-      open.openFailed = true;
+      fail('Could not open the session', describeError(err));
     }
   }
 
@@ -471,7 +545,16 @@ export class SessionStore {
    */
   async retryOpen(): Promise<void> {
     const open = this.current();
-    if (open) {
+    if (open?.model.replayed()) {
+      if (open.connection.status() === 'ready') {
+        open.model.markDisconnected();
+        await this.openWithCwd(open.connection, open.sessionId, open.cwd, open);
+      } else {
+        this.openError.set(null);
+        open.model.markDisconnected();
+        open.connection.reconnect();
+      }
+    } else if (open) {
       await this.open(open.connection.id, open.sessionId, open.cwd);
     }
   }
@@ -501,13 +584,15 @@ export class SessionStore {
    * session's ongoing and background work, so nothing navigational sends it;
    * a session stopped on purpose is stopped by the user (`cancel`). The agent
    * is still waiting on any request the view was showing, so the connection
-   * holds them for the next view that opens the session. A session never
-   * prompted, still empty and holding no draft for this browser is deleted
-   * per the `deleteEmptySessions` preference (when the agent can delete) —
-   * one with a draft stays, because the session is the draft's place to come
-   * back to, and so does one whose open did not complete (`openFailed`): its
-   * empty model is the failure's artifact, not the agent's report of the
-   * session, and what the tab has not seen it does not know to be empty. A
+   * holds them for the next view that opens the session. The one delete
+   * release sends is leave-cleanup: an unlaunched session this tab created
+   * whose emptiness is attested (`cleanup` — set where the agent answered
+   * a replay with nothing, or from this tab's own record of a session it
+   * never loaded), that this tab never prompted, whose model still shows
+   * nothing, and that holds no draft for this browser — per the
+   * `deleteEmptySessions` preference, where the agent can delete.
+   * Anything else is the user's to delete explicitly: an open that knows
+   * nothing about the session never reads as an empty one. A
    * session this tab deleted on the agent (`deletedOnAgent`) is spared the
    * delete: the agent no longer has it. Failures are ignored: release is
    * best effort.
@@ -515,9 +600,11 @@ export class SessionStore {
   release(): void {
     const open = this.current();
     if (!open) return;
-    open.unsubscribe?.();
-    open.unsubscribe = undefined;
-    open.connection.holdRequests(open.model.pending());
+    const subscribed = this.reopening ?? open;
+    this.reopening = null;
+    subscribed.unsubscribe?.();
+    subscribed.unsubscribe = undefined;
+    open.connection.holdRequests(subscribed.model.pending());
     // A subagent child belongs to its parent's tree on the agent: deleting it
     // is not the client's to do.
     if (open.connection.subagents.associations().has(open.sessionId)) {
@@ -525,13 +612,13 @@ export class SessionStore {
       return;
     }
     const api = open.connection.sessionApi();
-    // A session this browser holds unsent content for is not empty: the
-    // draft's place to come back to is the session itself. Nor is one whose
-    // open did not complete: the empty model of a failed open is the
-    // failure's artifact, not the agent's report of the session.
+    // One positive fact — the emptiness was attested where it could be —
+    // and three checks that nothing has happened since: no prompt from
+    // here, nothing shown, no words waiting (the draft's place to come
+    // back to is the session itself).
     const empty =
+      open.cleanup &&
       !open.prompted &&
-      !open.openFailed &&
       open.model.entityCount() === 0 &&
       !this.drafts.hasDraft(open.connection.id, open.sessionId);
     const mode = this.persistence.prefs().deleteEmptySessions;
@@ -543,6 +630,12 @@ export class SessionStore {
       !deletedHere &&
       (mode === 'always' || (mode === 'ask' && confirm('Delete this empty session?')));
     if (api && shouldDelete) {
+      // Recorded like `deletedOnAgent`'s: a superseded open of the same
+      // session — released before this delete landed — must not send another.
+      this.deletedSessionIds.add(open.sessionId);
+      console.warn(
+        `[session] leave deleted the empty session ${open.sessionId} (created here, never prompted)`,
+      );
       void api
         .remove(open.sessionId)
         .then(() => {
@@ -564,7 +657,7 @@ export class SessionStore {
   async prompt(content: ContentBlock[]): Promise<boolean> {
     const open = this.current();
     const api = open?.connection.sessionApi();
-    if (!open || !api) return false;
+    if (!open || !api || open.model.phase() !== 'ready') return false;
     if (open.connection.subagents.associations().has(open.sessionId)) {
       // A child takes its work from its parent; prompting it is not permitted.
       this.sendError.set('This is a subagent session — send instructions through its parent.');
@@ -606,13 +699,14 @@ export class SessionStore {
       }
       return true;
     } catch (err) {
-      if (open.pendingLocalIds.includes(localId)) {
+      const awaitingAcknowledgment = open.pendingLocalIds.includes(localId);
+      if (awaitingAcknowledgment) {
         open.pendingLocalIds.splice(open.pendingLocalIds.indexOf(localId), 1);
       }
       open.model.setQueued(localId, false);
       if (isConnectionLost(err)) {
         // The agent may have received it: the local message stands.
-        this.sendError.set('Connection lost while sending.');
+        if (awaitingAcknowledgment) open.model.markPromptUnconfirmed(localId);
         return true;
       }
       open.model.discardLocalMessage(localId);
@@ -628,7 +722,7 @@ export class SessionStore {
   cancel(): void {
     const open = this.current();
     const api = open?.connection.sessionApi();
-    if (!open || !api) return;
+    if (!open || !api || open.model.phase() !== 'ready') return;
     // For a child, `session/cancel` needs the child's own `cancel` capability.
     const assoc = open.connection.subagents.associations().get(open.sessionId);
     if (assoc && !assoc.cancel) return;
@@ -653,7 +747,7 @@ export class SessionStore {
   async setOption(option: ConfigOption, value: string | boolean): Promise<void> {
     const open = this.current();
     const api = open?.connection.sessionApi();
-    if (!open || !api) return;
+    if (!open || !api || open.model.phase() !== 'ready') return;
     // A child's configuration is reported for display only.
     if (open.connection.subagents.associations().has(open.sessionId)) {
       this.sendError.set('This is a subagent session — its parent sets its configuration.');
@@ -676,7 +770,7 @@ export class SessionStore {
       this.rememberModelPick(open, option, value, result.configOptions);
     } catch (err) {
       // Nothing was applied yet, so the shown value is still the agent's.
-      this.sendError.set(describeError(err));
+      if (this.current() === open && !isConnectionLost(err)) this.sendError.set(describeError(err));
     } finally {
       this.pendingOption.set(null);
     }
@@ -690,7 +784,7 @@ export class SessionStore {
   async rename(title: string): Promise<void> {
     const open = this.current();
     const api = open?.connection.sessionApi();
-    if (!open || !api) return;
+    if (!open || !api || open.model.phase() !== 'ready') return;
     // The parent labels its children.
     if (open.connection.subagents.associations().has(open.sessionId)) {
       this.renameError.set('This is a subagent session — its parent names it.');
@@ -770,6 +864,10 @@ export class SessionStore {
     const unsubClosed = open.connection.onClosed(() => {
       // The model also marks what it believed was running as unconfirmed.
       open.model.markDisconnected();
+      if (this.reopening === open) this.current()?.model.markDisconnected();
+      this.stopping.set(false);
+      this.suspectedBusy.set(false);
+      clearTimeout(this.stopGrace);
     });
     const unsubReconnected = open.connection.onReconnected(() => {
       reopen();

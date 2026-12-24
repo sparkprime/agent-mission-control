@@ -24,7 +24,8 @@
  * latest" pill appears with a count of entities that arrived meanwhile.
  *
  * **Anchor across replays.** Opening a session, or reconnecting, replaces the
- * model wholesale, and the briefly empty DOM would clamp the scroll. The
+ * model wholesale. During navigation the briefly empty DOM can clamp scroll;
+ * a reconnect keeps the old rows until the new model is ready. The
  * transcript outlives session switches, so it remembers per session the first
  * visible entity key and whether the reader was at the bottom. When a new
  * model arrives (the `generation` input changes) a reader who was scrolled up
@@ -142,7 +143,12 @@ type Segment =
                 [class.prompt]="segment.role === 'user'"
                 [attr.data-key]="segment.key"
               >
-                <app-message-entity [entity]="segment.entity" />
+                <app-message-entity
+                  [entity]="segment.entity"
+                  [showDeliveryStatus]="
+                    !!segment.entity.deliveryUnconfirmed && model().phase() !== 'disconnected'
+                  "
+                />
               </div>
             }
             @case ('thought') {
@@ -518,10 +524,8 @@ export class Transcript implements OnDestroy {
     });
 
     // Scroll position is preserved by entity key across replays. The
-    // generation input changes before the replaced model publishes its
-    // replay, and the emptied DOM then clamps the scroll: arm the anchor
-    // while the stashed position is still real, and restore it once the
-    // replayed content has rendered. A reader pinned to the bottom is
+    // generation input changes when a different model is published. Arm the
+    // stashed anchor and restore it once the replayed content has rendered. A reader pinned to the bottom is
     // re-pinned instead. Live updates change the count without a
     // generation; restoring on those would yank a scrolled-up reader back to
     // a stale anchor — the view jumping away whenever a message arrived.

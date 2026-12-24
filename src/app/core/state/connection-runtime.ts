@@ -143,8 +143,8 @@ const MAX_LIST_PAGES = 100;
  * attempt shows nothing until it succeeds again and cannot show the last
  * connection's projects as if they were current. A reconnect cycle is the
  * exception: it keeps the list, because the connection that filled it was
- * ready until the socket dropped and the cycle's success re-verifies it in
- * place.
+ * ready until the socket dropped. Automatic reconnects keep the known rows
+ * without requesting the entire list again.
  * `refresh` loads the whole unfiltered listing, every `nextCursor` page, so
  * every project is discoverable: the rail derives its nodes from listed
  * rows, and a newest-first first page can leave an older project without a
@@ -824,6 +824,7 @@ export class ConnectionRuntime {
       title: event.title !== undefined ? event.title : current.title,
       updatedAt: event.updatedAt !== undefined ? event.updatedAt : current.updatedAt,
     };
+    if (next.title === current.title && next.updatedAt === current.updatedAt) return;
     this.sessions.update((list) => list.map((s) => (s.sessionId === sessionId ? next : s)));
   }
 

@@ -206,10 +206,6 @@ export class SessionPage {
     return this.page.locator('app-work-strip .strip-item').filter({ hasText: label });
   }
 
-  get banner(): Locator {
-    return this.page.locator('.banner');
-  }
-
   get errorPane(): Locator {
     return this.page.locator('.pane-error');
   }

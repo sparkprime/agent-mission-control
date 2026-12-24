@@ -1,5 +1,6 @@
 import { test, expect, settled } from '../fixtures';
 import { seed } from '../support/seed';
+import { Rail } from '../pages/rail';
 import { SessionPage, Transcript } from '../pages/session';
 import { openSeededSession } from '../pages/flows';
 import type { Profile } from '../fake-agent/wire';
@@ -345,9 +346,16 @@ for (const profile of PROFILES) {
       await session.composer.send_('interrupted turn');
       await expect(session.permission.all).toHaveCount(1);
       agent.faults.dropSockets('now');
-      await expect(session.banner).toContainText('Reconnecting');
+      await expect(new Rail(page).connection(`fake-${profile}`).row).toHaveAttribute(
+        'title',
+        /reconnecting/i,
+      );
       // The backoff is jittered: allow several steps of real time.
-      await expect(session.banner).toBeHidden({ timeout: 20_000 });
+      await expect(new Rail(page).connection(`fake-${profile}`).row).toHaveAttribute(
+        'title',
+        /Connected/,
+        { timeout: 20_000 },
+      );
       // The re-replay replaced the model: the card is gone, the
       // interrupted turn's messages are in the replayed history.
       await expect(session.permission.all).toHaveCount(0);

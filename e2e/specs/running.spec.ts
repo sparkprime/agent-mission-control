@@ -1,5 +1,6 @@
 import { test, expect, settled } from '../fixtures';
 import { seed } from '../support/seed';
+import { Rail } from '../pages/rail';
 import type { Profile } from '../fake-agent/wire';
 import type { FakeAgentServer } from '../fake-agent/server';
 import { SessionPage, Transcript } from '../pages/session';
@@ -235,7 +236,6 @@ test('v1: a dropped socket marks the running call', async ({ page, agent }) => {
   await seed(page, agent, { connections: [{ profile: 'v1' }] });
   await page.goto('/');
   const { sessionId } = await openSeededSession(page, agent, { profile: 'v1' });
-  const session = new SessionPage(page);
   const transcript = new Transcript(page);
 
   startStalled(agent, sessionId);
@@ -244,12 +244,14 @@ test('v1: a dropped socket marks the running call', async ({ page, agent }) => {
   // The socket drops mid-work: the call is no longer confirmed running, and
   // the row says so instead of spinning.
   agent.faults.dropSockets('now');
-  await expect(session.banner).toContainText('Reconnecting');
+  await expect(new Rail(page).connection('fake-v1').row).toHaveAttribute('title', /reconnecting/i);
   await expect(transcript.toolCallUnconfirmed(GHOST)).toBeVisible();
   await expect(transcript.toolCallSpinner(GHOST)).toHaveCount(0);
 
   // The reconnect replays: the call is unfinished history, still marked.
-  await expect(session.banner).toBeHidden({ timeout: 20_000 });
+  await expect(new Rail(page).connection('fake-v1').row).toHaveAttribute('title', /Connected/, {
+    timeout: 20_000,
+  });
   await expect(transcript.toolCallUnconfirmed(GHOST)).toBeVisible();
   await settled(page, agent);
 });

@@ -313,8 +313,10 @@ test.describe('opening a session', () => {
     agent.faults.dropSockets({ onMethod: 'session/load' });
     await page.goto('/');
     await openSeededSession(page, agent, { profile: 'v1', connectionName: 'fake-v1' });
-    const session = new SessionPage(page);
-    await expect(session.banner).toContainText('Reconnecting');
+    await expect(new Rail(page).connection('fake-v1').row).toHaveAttribute(
+      'title',
+      /reconnecting/i,
+    );
     // The reconnect backoff is jittered: real time, bounded by the
     // row turning back to Connected.
     const rail = new Rail(page);
@@ -327,8 +329,105 @@ test.describe('opening a session', () => {
         'The auth test started failing after the last merge. Can you find the regression and fix it?',
       ),
     ).toBeVisible();
-    await expect(session.banner).toBeHidden();
     await settled(page, agent);
+  });
+
+  test('reconnecting leaves the rail, transcript, and editable draft in place', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    await openSeededSession(page, agent);
+    const session = new SessionPage(page);
+    const conn = new Rail(page).connection('fake-v2');
+    const row = conn.project('agent-mission-control').sessionRow('Fix auth bug');
+    const answer = new Transcript(page).agentMessage(/auth test is fixed/);
+    await expect(answer).toBeVisible();
+    await settled(page, agent);
+    const answerNode = await answer.elementHandle();
+    const railNode = await row.elementHandle();
+    const lists = agent.log.count('session/list');
+
+    agent.faults.delay('session/resume', 4_000, { once: true });
+    agent.faults.dropSockets('now');
+    await expect(conn.row).toHaveAttribute('title', /reconnecting/i);
+    await expect(conn.row).toHaveAttribute('title', /Connected/);
+    await expect(answer).toBeVisible();
+    await expect(session.composer.textarea).toBeEditable();
+    await session.composer.textarea.fill('draft while reconnecting');
+    await expect(session.composer.send).toBeDisabled();
+    await session.composer.textarea.press('Control+Enter');
+    await expect(session.composer.textarea).toHaveValue('draft while reconnecting');
+
+    await expect(session.composer.send).toBeEnabled();
+    await expect(answer).toBeVisible();
+    expect(await answerNode?.evaluate((node) => node.isConnected)).toBe(true);
+    expect(await railNode?.evaluate((node) => node.isConnected)).toBe(true);
+    await expect(session.composer.sendErrorBadge).toHaveCount(0);
+    await settled(page, agent);
+    expect(agent.log.count('session/prompt')).toBe(0);
+    expect(agent.log.count('session/list')).toBe(lists);
+  });
+
+  test('a failed reconnect replay leaves the old transcript visible with Retry', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    await openSeededSession(page, agent);
+    const session = new SessionPage(page);
+    const answer = new Transcript(page).agentMessage(/auth test is fixed/);
+    await expect(answer).toBeVisible();
+
+    agent.faults.error(
+      'session/resume',
+      { code: -32603, message: 'Session temporarily unavailable' },
+      { once: true },
+    );
+    agent.faults.dropSockets('now');
+    await expect(page.getByRole('alert')).toContainText('Session temporarily unavailable');
+    await expect(answer).toBeVisible();
+    const retry = page.getByRole('button', { name: 'Retry', exact: true });
+    await retry.click();
+    await expect(retry).toBeHidden();
+    await expect(answer).toBeVisible();
+    await session.composer.textarea.fill('draft after retry');
+    await expect(session.composer.send).toBeEnabled();
+    await settled(page, agent);
+  });
+
+  test('leaving a session whose open is still in flight deletes nothing', async ({
+    page,
+    agent,
+    allow,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    await openSeededSession(page, agent);
+    const transcript = new Transcript(page);
+    await expect(transcript.agentMessage(/auth test is fixed/)).toBeVisible();
+    await settled(page, agent);
+
+    // The reload re-opens the session from its URL, and the delayed resume
+    // keeps that open in flight: the model is empty because nothing has
+    // arrived, not because the agent reported an empty session. Leaving in
+    // that window must not read the empty model as the session's — a
+    // release that trusted it would delete real history on the agent
+    // behind the user's back.
+    agent.faults.delay('session/resume', 4_000, { once: true });
+    allow.socketClose();
+    await page.reload();
+    await openSeededSession(page, agent, { title: 'Refactor transcript rendering' });
+    await settled(page, agent);
+    expect(agent.log.count('session/delete')).toBe(0);
+
+    // The session was never gone: its row still opens it, transcript and all.
+    await openSeededSession(page, agent, { title: 'Fix auth bug' });
+    await expect(transcript.agentMessage(/auth test is fixed/)).toBeVisible();
+    await settled(page, agent);
+    expect(agent.log.count('session/delete')).toBe(0);
   });
 });
 

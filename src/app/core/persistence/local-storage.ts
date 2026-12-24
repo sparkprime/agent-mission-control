@@ -136,7 +136,12 @@ export interface DisplayPreferences {
   collapseToolCalls: boolean;
   /** `true`: Enter sends, Shift+Enter newline. `false`: the reverse. */
   enterToSend: boolean;
-  /** What to do with a never-prompted, empty session on leave; one holding a draft is never a candidate. */
+  /**
+   * What to do with a never-prompted, empty session this tab created, on
+   * leave. Anything else — a draft holder included — is never a candidate.
+   * Ask by default: the delete is silent otherwise, and a wrong guess costs
+   * real history.
+   */
   deleteEmptySessions: 'always' | 'ask' | 'never';
   /** Browser notifications for hidden-tab attention (off until enabled). */
   notifications: boolean;
@@ -227,7 +232,7 @@ function defaultPreferences(): DisplayPreferences {
     collapseThinking: true,
     collapseToolCalls: true,
     enterToSend: true,
-    deleteEmptySessions: 'always',
+    deleteEmptySessions: 'ask',
     notifications: false,
     diffView: 'unified',
     autoConnect: true,

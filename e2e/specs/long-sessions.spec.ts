@@ -75,8 +75,7 @@ test.describe('long sessions (drop and re-replay)', () => {
     agent.appendHistory(sessionId, TURNS);
     agent.faults.dropSockets({ onMethod: 'session/resume' });
     await row.click();
-    const session = new SessionPage(page);
-    await expect(session.banner).toContainText('Reconnecting');
+    await expect(conn.row).toHaveAttribute('title', /reconnecting/i);
     // The reconnect backoff is jittered: real time, bounded by the
     // row turning back to Connected.
     await expect(rail.connection('fake-v2').row).toHaveAttribute('title', /Connected/, {
@@ -84,7 +83,6 @@ test.describe('long sessions (drop and re-replay)', () => {
     });
     const transcript = new Transcript(page);
     await expect(transcript.userMessage()).toHaveCount(TURNS + 1);
-    await expect(session.banner).toBeHidden();
     await settled(page, agent);
   });
 });

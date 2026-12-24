@@ -143,6 +143,9 @@ class ImageThumb {
         @if (entity().queued) {
           <span class="badge muted">queued</span>
         }
+        @if (entity().deliveryUnconfirmed && showDeliveryStatus()) {
+          <span class="badge muted">Delivery unconfirmed</span>
+        }
       </div>
     </div>
   `,
@@ -181,6 +184,7 @@ class ImageThumb {
   `,
 })
 export class MessageEntityView {
+  readonly showDeliveryStatus = input(true);
   readonly entity = input.required<MessageEntity>();
 
   /** Adjacent text blocks joined into runs, so streamed chunks form one document. */

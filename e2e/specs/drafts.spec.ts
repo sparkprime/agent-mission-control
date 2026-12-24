@@ -81,6 +81,51 @@ test.describe('drafts', () => {
     await expect(project.sessionRow('Untitled')).toHaveCount(0);
   });
 
+  test('a session the tab did not create is never deleted on leave', async ({
+    page,
+    context,
+    agent,
+    oracleState,
+    allow,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    // One tab creates an empty session; a second visits it and leaves. The
+    // visitor did not make it, and leave-cleanup is scoped to the tab's own
+    // creations — however empty the session looks, leaving deletes nothing.
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    await conn.expand();
+    const project = conn.project('notes');
+    await project.newSessionLink.click();
+    const session = new SessionPage(page);
+    await session.composer.textarea.waitFor({ state: 'visible' });
+    await expect(project.sessionRow('Untitled')).toBeVisible();
+    const href = await page.evaluate(() => location.href);
+
+    const page2 = await context.newPage();
+    attachOracles(page2, agent, oracleState);
+    await page2.goto(href);
+    const session2 = new SessionPage(page2);
+    await session2.composer.textarea.waitFor({ state: 'visible' });
+    const rail2 = new Rail(page2);
+    const conn2 = rail2.connection('fake-v2');
+    await conn2.expand();
+    const seeded2 = conn2.project('agent-mission-control');
+    await seeded2.expand();
+    await seeded2.sessionRow('Fix auth bug').click();
+    await expect(session2.crumb('Fix auth bug')).toBeVisible();
+    await settled(page, agent);
+    await settled(page2, agent);
+    // No delete left the visitor's tab, and the row — the way back — stays.
+    expect(agent.log.count('session/delete')).toBe(0);
+    await expect(project.sessionRow('Untitled')).toBeVisible();
+    // Closing the second tab closes its socket on purpose.
+    allow.socketClose();
+    await page2.close();
+    await settled(page, agent);
+  });
+
   test('a reload keeps the draft and the session that holds it', async ({ page, agent, allow }) => {
     const { session, project } = await newDraftSession(page, agent, 'a message in progress');
     // A reload with nothing but text asks nothing; accept would let a stray

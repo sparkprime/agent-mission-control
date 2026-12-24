@@ -20,7 +20,9 @@ delete a never-prompted session that this browser holds unsent text or
 queued images for: the session is the draft's place to come back to, and the
 untitled row that stays in the rail is the visible reminder that the draft
 is there. Clearing the composer and leaving deletes the session per the
-`deleteEmptySessions` preference.
+`deleteEmptySessions` preference — when the tab created it; leave-cleanup
+is scoped to the tab's own creations, so a draft on a session the tab did
+not create keeps that session too (`docs/decisions/navigation-never-closes.md`).
 
 **Leaving asks nothing.** Navigating within the app loses no draft content:
 the text is stored and the images are keyed by a session that stays. The one
