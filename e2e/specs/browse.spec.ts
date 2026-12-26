@@ -28,7 +28,7 @@ test.describe('the browse pane', () => {
     await expect(page).toHaveURL(/\/c\/c-e2e-1\/d\/%2Fhome%2Fuser%2Fagent-mission-control$/);
     await expect(browse.heading).toHaveText('Project');
     await expect(browse.projectPath).toHaveText('/home/user/agent-mission-control');
-    await expect(browse.root).toContainText('Choose a session from the list on the left');
+    await expect(browse.root).toContainText('Choose a session');
     // The rail lists the sessions; the pane shows none and offers no button.
     await expect(browse.root.locator('a.session-row')).toHaveCount(0);
     await expect(browse.newSessionButton).toHaveCount(0);
@@ -53,7 +53,7 @@ test.describe('the browse pane', () => {
     await expect(browse.heading).toHaveText('Connection');
     await expect(browse.meta.first()).toHaveText('opencode 1.4.2');
     await expect(browse.meta.last()).toHaveText(agent.url('v2'));
-    await expect(browse.root).toContainText('Choose a session from the list on the left');
+    await expect(browse.root).toContainText('Choose a session');
     // The trail carries only the connection's name, as it does one level down.
     await expect(browse.crumbs).toHaveText('fake-v2');
     await expect(browse.root.getByRole('link', { name: 'notes' })).toHaveCount(0);
@@ -95,7 +95,7 @@ test.describe('the browse pane', () => {
     const mark = agent.log.mark();
     await browse.enableButton.click();
     await expect(browse.banner).toHaveCount(0);
-    await expect(browse.root).toContainText('Choose a session from the list on the left');
+    await expect(browse.root).toContainText('Choose a session');
     await settled(page, agent);
     expect(agent.log.count('initialize', mark)).toBe(1);
   });

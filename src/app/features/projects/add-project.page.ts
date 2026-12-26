@@ -95,11 +95,14 @@ import { Icon } from '../../ui/icon';
     }
     .modal {
       position: fixed;
-      top: 12vh;
+      top: calc(var(--visible-height, 100dvh) * 0.12);
       left: 50%;
       transform: translateX(-50%);
       z-index: 51;
       width: min(560px, calc(100vw - 32px));
+      max-height: calc(var(--visible-height, 100dvh) * 0.76);
+      display: flex;
+      flex-direction: column;
       background: var(--bg-raised);
       border: 1px solid var(--border);
       border-radius: var(--radius-lg);

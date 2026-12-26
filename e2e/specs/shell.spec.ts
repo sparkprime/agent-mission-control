@@ -1,6 +1,8 @@
 import { test, expect, settled } from '../fixtures';
 import type { Locator, Page } from '@playwright/test';
 import { seed } from '../support/seed';
+import { openSeededSession } from '../pages/flows';
+import { SessionPage, Transcript } from '../pages/session';
 
 /**
  * The shell around the routed screens: the rail's visibility toggle, the
@@ -76,19 +78,80 @@ test.describe('the shell', () => {
     agent,
   }) => {
     await page.setViewportSize({ width: 800, height: 600 });
+    const show = page.getByRole('button', { name: 'Show sessions' });
+    await expect(railPane(page)).toBeHidden();
+    await show.click();
     const backdrop = page.locator('.drawer-backdrop');
     await expect(backdrop).toBeVisible();
     // A drawer cannot be resized; the backdrop closes it.
     await expect(page.locator('.resize-handle')).toBeHidden();
     await backdrop.click();
-    await expect(railPane(page)).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Show sessions' })).toBeVisible();
-    // Wide again: the rail is a sidebar once more, still hidden until shown.
+    await expect(railPane(page)).toBeHidden();
+    await expect(show).toBeFocused();
+    // Closing the drawer does not change the wide sidebar's visibility.
     await page.setViewportSize({ width: 1280, height: 720 });
     await expect(backdrop).toHaveCount(0);
-    await page.getByRole('button', { name: 'Show sessions' }).click();
     await expect(railPane(page)).toBeVisible();
     await expect(page.locator('.resize-handle')).toBeVisible();
+    await settled(page, agent);
+  });
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 320, height: 680 }, isMobile: true, hasTouch: true });
+
+  test('picking a session closes the drawer and leaves the composer usable', async ({
+    page,
+    agent,
+    allow,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    const show = page.getByRole('button', { name: 'Show sessions' });
+    const drawer = page.getByRole('dialog', { name: 'Session navigation' });
+    await expect(drawer).toBeHidden();
+    await show.tap();
+    await expect(drawer.getByRole('button', { name: 'Hide sessions' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(show).toBeFocused();
+
+    await show.tap();
+    await openSeededSession(page, agent);
+    await expect(drawer).toBeHidden();
+    const session = new SessionPage(page);
+    await expect(session.composer.textarea).toBeEditable();
+    const controls = page.locator('app-session-header').getByRole('group', {
+      name: 'Transcript controls',
+    });
+    const expand = controls.getByRole('button', { name: 'Expand all' });
+    await expect(expand).toBeInViewport({ ratio: 1 });
+    await expand.tap();
+    await expect(new Transcript(page).toolCallRow('Read src/auth/login.ts')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await expect(session.composer.textarea).not.toHaveAttribute('placeholder', /paste images/);
+    await session.composer.type('A draft from my phone');
+    // Check the action without a Playwright click scrolling it into view.
+    await page.setViewportSize({ width: 320, height: 420 });
+    await expect(session.composer.send).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('button', { name: 'Session actions' })).toBeInViewport({
+      ratio: 1,
+    });
+
+    await page.setViewportSize({ width: 320, height: 680 });
+    await show.tap();
+    await drawer.getByRole('link', { name: 'Settings' }).tap();
+    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+    await expect(drawer).toBeHidden();
+    await page.goBack();
+    await expect(session.composer.textarea).toHaveValue('A draft from my phone');
+    await expect(drawer).toBeHidden();
+
+    allow.socketClose();
+    await page.reload();
+    await expect(session.composer.textarea).toHaveValue('A draft from my phone');
+    await expect(drawer).toBeHidden();
     await settled(page, agent);
   });
 });

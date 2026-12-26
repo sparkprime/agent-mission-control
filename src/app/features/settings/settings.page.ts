@@ -142,6 +142,12 @@ import { ConnectionManager } from '../connections/connection-manager';
       display: flex;
       gap: var(--pad-lg);
     }
+    @media (width <= 600px) {
+      .row {
+        flex-direction: column;
+        gap: 0;
+      }
+    }
     .check {
       display: flex;
       align-items: center;

@@ -316,6 +316,31 @@ function rowHas(row: RailRow, sessionId: string): boolean {
       background: var(--bg-hover);
       color: var(--text);
     }
+    @media (width <= 900px) {
+      .proj-row {
+        margin-left: 16px;
+      }
+      .proj-row .icon-btn,
+      .session-action,
+      .children-toggle {
+        width: 32px;
+        height: 36px;
+      }
+      .sessions {
+        margin-left: 52px;
+      }
+      .children-toggle {
+        left: -34px;
+      }
+      .session-row,
+      .session-row.child {
+        min-height: 42px;
+        padding-right: 38px;
+      }
+      .child-rows {
+        margin-left: 14px;
+      }
+    }
   `,
 })
 class RailProject {
@@ -746,6 +771,16 @@ class RailProject {
       overflow-y: auto;
       scrollbar-gutter: stable;
       padding: var(--pad-sm) 0 var(--pad-lg);
+    }
+    @media (width <= 900px) {
+      .rail-scroll {
+        --row-height: 42px;
+        overscroll-behavior: contain;
+      }
+      .conn-row .icon-btn {
+        width: 32px;
+        height: 36px;
+      }
     }
     .conn {
       margin-bottom: var(--pad-md);

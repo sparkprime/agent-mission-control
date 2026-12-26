@@ -11,6 +11,7 @@
  * shows automatic reconnects; the session only shows a banner on failure.
  */
 import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@angular/core';
+import { BreakpointObserver } from '@angular/cdk/layout';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { SessionStore } from '../../core/state/session.store';
@@ -54,15 +55,17 @@ import { AttentionService } from './attention';
             }
           </div>
         }
-        <app-session-header />
+        <app-session-header [transcriptControls]="compact() ? transcript.controls() : undefined" />
         <app-transcript
+          #transcript
           [model]="open.model"
           [generation]="open.generation"
           [connectionId]="open.connection.id"
+          [controlsInHeader]="compact()"
         />
         <app-work-strip [model]="open.model" />
         <app-plan-panel [model]="open.model" />
-        <app-composer [model]="open.model" />
+        <app-composer [model]="open.model" [compact]="compact()" />
       </div>
     } @else {
       <div class="pane-status">Opening session…</div>
@@ -110,6 +113,7 @@ import { AttentionService } from './attention';
       color: var(--warn);
       font-size: 12.5px;
       flex: none;
+      overflow-wrap: anywhere;
     }
   `,
 })
@@ -117,6 +121,10 @@ export class SessionPage {
   private readonly route = inject(ActivatedRoute);
   readonly sessionStore = inject(SessionStore);
   private readonly attention = inject(AttentionService);
+  private readonly compactViewport = toSignal(
+    inject(BreakpointObserver).observe('(width <= 600px)'),
+  );
+  protected readonly compact = computed(() => this.compactViewport()?.matches ?? false);
 
   protected readonly initialError = computed(() => {
     const error = this.sessionStore.openError();

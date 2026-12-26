@@ -37,7 +37,7 @@ import { Icon } from '../../ui/icon';
       </div>
     } @else {
       <div class="empty-pane">
-        <p class="muted">Pick a session in the rail.</p>
+        <p class="muted">Choose a session to get started.</p>
         @if (recentSessions().length > 0) {
           <div class="recents">
             <span class="faint">Recent</span>
@@ -59,7 +59,7 @@ import { Icon } from '../../ui/icon';
     :host {
       display: flex;
       height: 100%;
-      align-items: center;
+      align-items: safe center;
       justify-content: center;
       overflow-y: auto;
     }
@@ -88,6 +88,7 @@ import { Icon } from '../../ui/icon';
     }
     .actions {
       display: flex;
+      flex-wrap: wrap;
       gap: var(--pad-md);
       justify-content: center;
       margin: var(--pad-md) 0;
@@ -101,6 +102,7 @@ import { Icon } from '../../ui/icon';
       gap: var(--pad-lg);
       padding: var(--pad-xl, 32px);
       max-width: 480px;
+      min-width: 0;
     }
     .recents {
       display: flex;
@@ -120,7 +122,8 @@ import { Icon } from '../../ui/icon';
       background: var(--bg-hover);
     }
     .recent .faint {
-      flex: none;
+      max-width: 45%;
+      overflow-wrap: anywhere;
       font-size: 11px;
     }
   `,

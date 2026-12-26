@@ -1,12 +1,25 @@
 import {
+  afterNextRender,
   ChangeDetectionStrategy,
   Component,
+  computed,
+  DestroyRef,
   ElementRef,
   inject,
+  Injector,
   signal,
   viewChild,
 } from '@angular/core';
-import { RouterLink, RouterOutlet } from '@angular/router';
+import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import {
+  NavigationEnd,
+  NavigationSkipped,
+  NavigationSkippedCode,
+  Router,
+  RouterLink,
+  RouterOutlet,
+} from '@angular/router';
 import { Icon } from '../../ui/icon';
 import { Rail } from '../rail/rail';
 import { TabStore } from '../../core/persistence/tab-store';
@@ -14,20 +27,29 @@ import { PageTitle } from './title';
 
 /**
  * The rail is resizable (200–520px, also by arrow keys on its separator) and
- * collapsible. Below 900px it becomes a fixed drawer over the main pane with a
- * backdrop; it closes only through the backdrop or the toggle, not on
- * navigation. Visibility and width are this tab's, in the tab store
- * (`core/persistence/tab-store.ts`): a reload keeps them, a fresh tab starts
- * from the defaults.
+ * collapsible. At 900px and below it becomes a drawer with its own transient
+ * visibility; wide layouts use this tab's stored visibility and width.
  */
 @Component({
   selector: 'app-shell',
-  imports: [RouterOutlet, RouterLink, Rail, Icon],
+  imports: [RouterOutlet, RouterLink, Rail, Icon, CdkTrapFocus],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[style.--visible-height]': 'narrow() ? visibleHeight() : null' },
   template: `
-    <div class="shell" [class.rail-hidden]="!railVisible()" [class.narrow]="narrow()">
-      @if (railVisible()) {
-        <aside class="rail-pane" [style.width.px]="narrow() ? null : railWidth()">
+    <div class="shell" [class.rail-hidden]="!railVisible()">
+      @if (narrow() || railVisible()) {
+        <aside
+          #railPane
+          class="rail-pane"
+          id="session-rail"
+          [style.width.px]="narrow() ? null : railWidth()"
+          [attr.role]="narrow() ? 'dialog' : null"
+          [attr.tabindex]="narrow() ? -1 : null"
+          [attr.aria-modal]="drawerOpen() ? 'true' : null"
+          aria-label="Session navigation"
+          [cdkTrapFocus]="drawerOpen()"
+          (keydown.escape)="onDrawerEscape($event)"
+        >
           <div class="brand">
             <img class="brand-mark" src="favicon.svg" alt="" width="22" height="22" />
             <span class="brand-name grow ellipsis">Mission Control</span>
@@ -37,7 +59,8 @@ import { PageTitle } from './title';
             <button
               type="button"
               class="icon-btn"
-              (click)="toggleRail()"
+              #hideSessions
+              (click)="hideRail()"
               aria-label="Hide sessions"
               title="Hide sessions"
             >
@@ -45,29 +68,47 @@ import { PageTitle } from './title';
             </button>
           </div>
           <app-rail />
-          <div
-            #resizeHandle
-            class="resize-handle"
-            role="separator"
-            aria-orientation="vertical"
-            tabindex="0"
-            (keydown)="onResizeKey($event)"
-            (pointerdown)="onResizeStart($event)"
-          ></div>
+          @if (!narrow()) {
+            <div
+              class="resize-handle"
+              role="separator"
+              aria-orientation="vertical"
+              tabindex="0"
+              (keydown)="onResizeKey($event)"
+              (pointerdown)="onResizeStart($event)"
+            ></div>
+          }
         </aside>
       }
-      @if (narrow() && railVisible()) {
+      @if (drawerOpen()) {
         <!-- A backdrop is a pointer-only convenience: keyboard users hide the rail
              via the "Hide sessions" button inside it. -->
         <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events, @angular-eslint/template/interactive-supports-focus -->
         <div class="drawer-backdrop" (click)="hideRail()"></div>
       }
-      <main class="main-pane">
-        @if (!railVisible()) {
+      <main class="main-pane" [inert]="drawerOpen()">
+        @if (narrow()) {
+          <nav class="mobile-nav" aria-label="Mission Control">
+            <button
+              #showSessions
+              type="button"
+              class="sessions-toggle"
+              aria-label="Show sessions"
+              [attr.aria-expanded]="drawerOpen()"
+              aria-controls="session-rail"
+              (click)="showRail()"
+            >
+              <app-icon name="panel" [size]="18" /> Sessions
+            </button>
+            <a class="icon-btn" routerLink="/settings" aria-label="Settings" title="Settings">
+              <app-icon name="settings" [size]="18" />
+            </a>
+          </nav>
+        } @else if (!railVisible()) {
           <button
             type="button"
             class="rail-toggle icon-btn"
-            (click)="toggleRail()"
+            (click)="showRail()"
             aria-label="Show sessions"
             title="Show sessions"
           >
@@ -82,7 +123,7 @@ import { PageTitle } from './title';
             <app-icon name="settings" [size]="15" />
           </a>
         }
-        <router-outlet />
+        <div class="screen"><router-outlet /></div>
       </main>
     </div>
   `,
@@ -96,6 +137,8 @@ import { PageTitle } from './title';
       display: flex;
       height: 100%;
       min-height: 0;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+        env(safe-area-inset-left);
     }
     .rail-pane {
       position: relative;
@@ -154,34 +197,60 @@ import { PageTitle } from './title';
       position: relative;
       background: var(--bg);
     }
+    .screen {
+      flex: 1 1 0;
+      min-height: 0;
+    }
     .shell.rail-hidden .rail-pane {
       display: none;
     }
-    .shell.rail-hidden .main-pane {
-      --head-inset: 82px;
+    @media (width > 900px) {
+      .shell.rail-hidden .main-pane {
+        --head-inset: 82px;
+      }
     }
-
-    @media (max-width: 900px) {
-      .shell.narrow {
+    @media (width <= 900px) {
+      :host {
+        height: min(100dvh, var(--visible-height, 100dvh));
+      }
+      .shell {
         position: relative;
       }
       .rail-pane {
-        position: fixed;
-        left: 0;
-        top: 0;
-        bottom: 0;
-        width: min(88vw, 340px) !important;
+        position: absolute;
+        left: env(safe-area-inset-left);
+        top: env(safe-area-inset-top);
+        bottom: env(safe-area-inset-bottom);
+        width: min(88%, 340px);
         z-index: 40;
         box-shadow: var(--shadow);
       }
-      .resize-handle {
-        display: none;
-      }
       .drawer-backdrop {
-        position: fixed;
+        position: absolute;
         inset: 0;
         background: rgb(0 0 0 / 0.35);
         z-index: 30;
+      }
+      .mobile-nav {
+        display: flex;
+        flex: none;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 var(--pad-lg);
+        border-bottom: 1px solid var(--border);
+      }
+      .sessions-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 44px;
+        padding-inline: 8px;
+        font-weight: 600;
+      }
+      .mobile-nav .icon-btn,
+      .brand .icon-btn {
+        width: 44px;
+        height: 44px;
       }
     }
   `,
@@ -191,28 +260,87 @@ export class Shell {
   // Instantiating `PageTitle` is its side effect: it watches the router and
   // the session state, and owns `document.title` for the tab's lifetime.
   private readonly pageTitle = inject(PageTitle);
-  private readonly resizeHandle = viewChild<ElementRef<HTMLElement>>('resizeHandle');
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly injector = inject(Injector);
+  private readonly railPane = viewChild<ElementRef<HTMLElement>>('railPane');
+  private readonly showSessions = viewChild<ElementRef<HTMLButtonElement>>('showSessions');
+  private readonly hideSessions = viewChild<ElementRef<HTMLButtonElement>>('hideSessions');
+  private readonly drawerVisible = signal(false);
 
-  readonly railVisible = this.tab.railVisible;
   readonly railWidth = this.tab.railWidth;
-  readonly narrow = signal(typeof window !== 'undefined' && window.innerWidth <= 900);
+  private readonly narrowMedia = window.matchMedia('(width <= 900px)');
+  readonly narrow = signal(this.narrowMedia.matches);
+  readonly drawerOpen = computed(() => this.narrow() && this.drawerVisible());
+  readonly railVisible = computed(() =>
+    this.narrow() ? this.drawerOpen() : this.tab.railVisible(),
+  );
+  readonly visibleHeight = signal<string | null>(null);
 
   private resizing = false;
 
   constructor() {
-    if (typeof window !== 'undefined') {
-      const media = window.matchMedia('(max-width: 900px)');
-      this.narrow.set(media.matches);
-      media.addEventListener('change', (e) => this.narrow.set(e.matches));
+    const onBreakpoint = (event: MediaQueryListEvent) => {
+      this.drawerVisible.set(false);
+      this.narrow.set(event.matches);
+    };
+    this.narrowMedia.addEventListener('change', onBreakpoint);
+    this.destroyRef.onDestroy(() => this.narrowMedia.removeEventListener('change', onBreakpoint));
+
+    // Some mobile keyboards resize only the visual viewport. Ignore pinch zoom.
+    const viewport = window.visualViewport;
+    if (viewport) {
+      const onViewportResize = () => {
+        this.visibleHeight.set(viewport.scale === 1 ? viewport.height + 'px' : null);
+      };
+      onViewportResize();
+      viewport.addEventListener('resize', onViewportResize);
+      this.destroyRef.onDestroy(() => viewport.removeEventListener('resize', onViewportResize));
     }
+
+    this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
+      if (
+        this.drawerOpen() &&
+        (event instanceof NavigationEnd ||
+          (event instanceof NavigationSkipped &&
+            event.code === NavigationSkippedCode.IgnoredSameUrlNavigation))
+      ) {
+        this.hideRail();
+      }
+    });
   }
 
-  toggleRail(): void {
-    this.tab.setRailVisible(!this.railVisible());
+  showRail(): void {
+    if (!this.narrow()) {
+      this.tab.setRailVisible(true);
+      return;
+    }
+    this.drawerVisible.set(true);
+    afterNextRender(() => this.hideSessions()?.nativeElement.focus(), { injector: this.injector });
   }
 
   hideRail(): void {
-    this.tab.setRailVisible(false);
+    if (!this.narrow()) {
+      this.tab.setRailVisible(false);
+      return;
+    }
+    this.drawerVisible.set(false);
+    afterNextRender(
+      () => {
+        const active = document.activeElement;
+        if (active === document.body || this.railPane()?.nativeElement.contains(active)) {
+          this.showSessions()?.nativeElement.focus();
+        }
+      },
+      { injector: this.injector },
+    );
+  }
+
+  onDrawerEscape(event: Event): void {
+    if (!this.drawerOpen() || event.defaultPrevented) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.hideRail();
   }
 
   onResizeStart(event: PointerEvent): void {

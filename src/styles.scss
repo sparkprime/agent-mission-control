@@ -297,6 +297,13 @@ a:focus-visible,
 .input::placeholder {
   color: var(--text-faint);
 }
+@media (pointer: coarse) {
+  input.input,
+  textarea.input,
+  select.input {
+    font-size: 16px;
+  }
+}
 
 label.field {
   display: block;
@@ -610,9 +617,16 @@ kbd {
 }
 .dialog-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--pad-sm);
   padding: var(--pad-md) var(--pad-lg) var(--pad-lg);
+}
+@media (width <= 600px) {
+  .dialog-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
 }
 .cdk-overlay-backdrop.dim {
   background: rgb(10 14 22 / 0.4);

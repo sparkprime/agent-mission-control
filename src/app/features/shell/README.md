@@ -4,6 +4,6 @@ The frame around every screen: the rail on the left and a main pane holding exac
 
 `title.ts` owns `document.title` for the tab's lifetime: a leaf-first title ("session title — Mission Control"), recomputed from the route and session state, with the hidden-tab attention flags of `features/session/attention.ts` prefixed on top. The shell instantiates the service; nothing else writes the title.
 
-Screens are laid out inside the main pane and must not assume they own the viewport. The one cross-file contract is `--head-inset`: when the rail is hidden, the shell floats a "Show sessions" button and a Settings link over the pane's top-left corner and sets this custom property on the pane. A screen that has its own header bar (`features/session`, `features/browse`) uses it as the header's left padding so its title clears the buttons.
+Screens are laid out inside the main pane. On wide screens, hiding the rail floats a "Show sessions" button and a Settings link over the pane's top-left corner. `--head-inset` keeps the session and browse headers clear of those buttons.
 
-The brand row at the top of the rail holds the Settings link (the shell's only entry to it), beside the rail's hide toggle.
+At 900px and below, a top bar provides Sessions and Settings. The rail opens as a modal drawer and closes on navigation, Escape or backdrop click. Its open state is independent of the wide-screen sidebar preference. The shell follows the visual viewport at normal zoom so the on-screen keyboard leaves space for the composer; height-limited controls can use `--visible-height` with a viewport-unit fallback.

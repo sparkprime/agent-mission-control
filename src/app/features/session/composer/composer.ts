@@ -167,10 +167,6 @@ const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/web
           (change)="onFilesPicked($any($event.target).files)"
         />
         <app-config-bar [model]="model()" />
-        <span class="grow"></span>
-        @if (sendError()) {
-          <span class="badge danger" role="alert">{{ sendError() }}</span>
-        }
         <button
           type="button"
           class="btn action"
@@ -189,6 +185,9 @@ const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/web
         </button>
       </div>
 
+      @if (sendError()) {
+        <div class="badge danger send-error" role="alert">{{ sendError() }}</div>
+      }
       @if (disabledReason()) {
         <div class="disabled-note">{{ disabledReason() }}</div>
       } @else if (imagesAllowed() === false) {
@@ -297,6 +296,11 @@ const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/web
       flex: 1 1 auto;
       min-width: 0;
     }
+    .send-error {
+      align-self: start;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
     .thumbs {
       display: flex;
       gap: var(--pad-sm);
@@ -312,6 +316,8 @@ const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/web
       display: block;
       height: 64px;
       width: auto;
+      max-width: 100%;
+      object-fit: contain;
     }
     .thumb .remove {
       position: absolute;
@@ -358,6 +364,36 @@ const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/web
       border-radius: var(--radius-sm);
       text-align: left;
     }
+    @media (width <= 600px), (pointer: coarse) {
+      :host {
+        padding: var(--pad-sm) var(--pad-lg) var(--pad-md);
+      }
+      .area,
+      .area:focus {
+        font-size: 16px;
+        max-height: min(160px, calc(var(--visible-height, 100dvh) * 0.3));
+      }
+      .action {
+        min-width: 72px;
+        min-height: 44px;
+        padding-inline: 8px;
+      }
+      .attach {
+        width: 36px;
+        height: 44px;
+      }
+      .thumbs {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+      }
+      .thumb {
+        flex: none;
+        max-width: 100%;
+      }
+      .slash-list {
+        max-height: min(260px, calc(var(--visible-height, 100dvh) * 0.4));
+      }
+    }
     .slash-list button.selected,
     .slash-list button:hover {
       background: var(--bg-hover);
@@ -392,6 +428,7 @@ const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/web
 })
 export class Composer {
   readonly model = input.required<SessionModel>();
+  readonly compact = input(false);
 
   private readonly sessionStore = inject(SessionStore);
   private readonly drafts = inject(DraftStore);
@@ -529,9 +566,9 @@ export class Composer {
     // Only the hints the agent earns: no commands or images, no clutter.
     const parts = ['Message…'];
     if (this.commands().length > 0) parts.push('/ for commands');
-    if (this.imagesAllowed()) parts.push('paste images');
+    if (!this.compact() && this.imagesAllowed()) parts.push('paste images');
     const base = parts.join('  ·  ');
-    return this.persistence.prefs().enterToSend
+    return this.compact() || this.persistence.prefs().enterToSend
       ? base
       : `${base}  (Enter inserts a line; Ctrl+Enter sends)`;
   });
@@ -566,6 +603,7 @@ export class Composer {
   }
 
   onKeyDown(event: KeyboardEvent): void {
+    if (event.isComposing) return;
     if (this.slashOpen()) {
       const commands = this.filteredCommands();
       if (event.key === 'ArrowDown') {

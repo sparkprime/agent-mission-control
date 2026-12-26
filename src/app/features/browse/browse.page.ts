@@ -73,8 +73,7 @@ interface Banner {
               <span class="meta mono ellipsis" [title]="path">{{ path }}</span>
               @if (project()) {
                 <p class="muted">
-                  Choose a session from the list on the left, or start a new one with the + beside
-                  the project.
+                  Choose a session from Sessions, or start a new one with the + beside the project.
                 </p>
               } @else {
                 <p class="muted">
@@ -90,7 +89,7 @@ interface Banner {
                 <span class="meta ellipsis">{{ agentLabel() }}</span>
               }
               <span class="meta mono ellipsis">{{ rt.config.url }}</span>
-              <p class="muted">Choose a session from the list on the left, or add a project.</p>
+              <p class="muted">Choose a session or add a project from Sessions.</p>
             }
           </div>
         </div>

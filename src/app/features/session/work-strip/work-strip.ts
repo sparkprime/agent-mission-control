@@ -109,6 +109,16 @@ interface WorkItem {
       color: var(--text-faint);
       flex: none;
     }
+    @media (width <= 600px) {
+      .work-strip {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+      }
+      .strip-item {
+        flex: 0 0 auto;
+        max-width: min(280px, 80%);
+      }
+    }
   `,
 })
 export class WorkStrip {

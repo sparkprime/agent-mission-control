@@ -40,7 +40,7 @@
  * session in this project and middle-click or ctrl-click opens that
  * creation in a new tab.
  */
-import { Location } from '@angular/common';
+import { Location, NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -48,7 +48,9 @@ import {
   computed,
   effect,
   inject,
+  input,
   signal,
+  TemplateRef,
   viewChild,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
@@ -61,7 +63,7 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
 
 @Component({
   selector: 'app-session-header',
-  imports: [RouterLink, Icon],
+  imports: [RouterLink, Icon, NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="head">
@@ -149,6 +151,9 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
       >
         <app-icon name="plus" [size]="16" />
       </a>
+      @if (transcriptControls(); as controls) {
+        <div class="header-tools"><ng-container [ngTemplateOutlet]="controls" /></div>
+      }
     </div>
   `,
   styles: `
@@ -272,6 +277,61 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
       background: var(--bg-sunk);
       overflow: hidden;
     }
+    @media (width <= 600px) {
+      .head {
+        column-gap: 6px;
+        row-gap: 0;
+        flex-wrap: wrap;
+        padding: 0 var(--pad-lg) 6px;
+      }
+      .head::after {
+        content: '';
+        flex-basis: 100%;
+      }
+      .crumbs {
+        flex: 1 1 0;
+        font-size: 14px;
+      }
+      .crumb:not(.title),
+      .crumb-sep {
+        display: none;
+      }
+      .head .icon-btn {
+        width: 40px;
+        height: 40px;
+      }
+      .title-btn {
+        min-height: 40px;
+      }
+      input.title-edit {
+        font-size: 16px;
+      }
+      .chip.sub,
+      .usage,
+      .cost-label,
+      .pill {
+        order: 1;
+      }
+      .header-tools {
+        order: 1;
+        margin-inline-start: auto;
+      }
+      .usage-bar {
+        width: 34px;
+      }
+      .pill,
+      .cost-label {
+        max-width: 100%;
+        overflow-wrap: anywhere;
+      }
+      .rename-error {
+        order: 2;
+        flex-basis: 100%;
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+    }
     .usage-fill {
       height: 100%;
       background: var(--border-strong);
@@ -284,6 +344,7 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
   `,
 })
 export class SessionHeader {
+  readonly transcriptControls = input<TemplateRef<unknown>>();
   private readonly sessionStore = inject(SessionStore);
   private readonly connections = inject(ConnectionService);
   private readonly drafts = inject(DraftStore);

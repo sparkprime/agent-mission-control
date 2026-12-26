@@ -784,12 +784,12 @@ class CapabilityMatrix {
     }
     .modal {
       position: fixed;
-      top: 12vh;
+      top: calc(var(--visible-height, 100dvh) * 0.12);
       left: 50%;
       transform: translateX(-50%);
       z-index: 51;
       width: min(520px, calc(100vw - 32px));
-      max-height: 76vh;
+      max-height: calc(var(--visible-height, 100dvh) * 0.76);
       display: flex;
       flex-direction: column;
       overflow: hidden;
@@ -892,6 +892,24 @@ class CapabilityMatrix {
     }
     .recipe-url {
       white-space: nowrap;
+    }
+    @media (width <= 600px) {
+      .conn-top {
+        flex-wrap: wrap;
+      }
+      .conn-top > strong {
+        flex: 1 1 calc(100% - 24px);
+      }
+      .conn-top > .mono {
+        flex-basis: 100%;
+      }
+      .recipes li {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: var(--pad-xs);
+      }
+      .recipe-url {
+        white-space: normal;
+      }
     }
     .safety-note {
       display: flex;

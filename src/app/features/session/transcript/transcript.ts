@@ -55,8 +55,10 @@ import {
   input,
   OnDestroy,
   signal,
+  TemplateRef,
   viewChild,
 } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import type {
   AnswerEntity,
   Entity,
@@ -119,6 +121,7 @@ type Segment =
   host: { '(document:keydown)': 'onKeydown($event)' },
   imports: [
     Icon,
+    NgTemplateOutlet,
     MessageEntityView,
     ThoughtEntityView,
     ToolCallView,
@@ -216,47 +219,53 @@ type Segment =
       </div>
     </div>
 
-    <div class="transcript-tools">
-      <button
-        type="button"
-        class="icon-btn"
-        (click)="jumpToPrompt(-1)"
-        [disabled]="!hasPreviousPrompt()"
-        title="Previous prompt (Alt+↑)"
-        aria-label="Previous prompt"
-      >
-        <app-icon name="arrowUp" [size]="14" />
-      </button>
-      <button
-        type="button"
-        class="icon-btn"
-        (click)="jumpToPrompt(1)"
-        [disabled]="!hasNextPrompt()"
-        title="Next prompt (Alt+↓)"
-        aria-label="Next prompt"
-      >
-        <app-icon name="arrowDown" [size]="14" />
-      </button>
-      <span class="tools-sep" aria-hidden="true"></span>
-      <button
-        type="button"
-        class="icon-btn"
-        (click)="broadcast.broadcast(false)"
-        title="Collapse all tool calls"
-        aria-label="Collapse all"
-      >
-        <app-icon name="collapseAll" [size]="14" />
-      </button>
-      <button
-        type="button"
-        class="icon-btn"
-        (click)="broadcast.broadcast(true)"
-        title="Expand all tool calls"
-        aria-label="Expand all"
-      >
-        <app-icon name="expandAll" [size]="14" />
-      </button>
-    </div>
+    @if (!controlsInHeader()) {
+      <ng-container [ngTemplateOutlet]="controlsTemplate" />
+    }
+
+    <ng-template #controlsTemplate>
+      <div class="transcript-tools" role="group" aria-label="Transcript controls">
+        <button
+          type="button"
+          class="icon-btn"
+          (click)="jumpToPrompt(-1)"
+          [disabled]="!hasPreviousPrompt()"
+          title="Previous prompt (Alt+↑)"
+          aria-label="Previous prompt"
+        >
+          <app-icon name="arrowUp" [size]="14" />
+        </button>
+        <button
+          type="button"
+          class="icon-btn"
+          (click)="jumpToPrompt(1)"
+          [disabled]="!hasNextPrompt()"
+          title="Next prompt (Alt+↓)"
+          aria-label="Next prompt"
+        >
+          <app-icon name="arrowDown" [size]="14" />
+        </button>
+        <span class="tools-sep" aria-hidden="true"></span>
+        <button
+          type="button"
+          class="icon-btn"
+          (click)="broadcast.broadcast(false)"
+          title="Collapse all tool calls"
+          aria-label="Collapse all"
+        >
+          <app-icon name="collapseAll" [size]="14" />
+        </button>
+        <button
+          type="button"
+          class="icon-btn"
+          (click)="broadcast.broadcast(true)"
+          title="Expand all tool calls"
+          aria-label="Expand all"
+        >
+          <app-icon name="expandAll" [size]="14" />
+        </button>
+      </div>
+    </ng-template>
 
     @if (!atBottom()) {
       <button type="button" class="jump" (click)="scrollToBottom()" aria-label="Jump to latest">
@@ -299,6 +308,21 @@ type Segment =
     }
     .transcript-tools:hover {
       opacity: 1;
+    }
+    @media (width <= 600px) {
+      .transcript-inner {
+        padding: var(--pad-lg);
+      }
+      .transcript-tools {
+        position: static;
+        padding: 0;
+        border: 0;
+        opacity: 1;
+      }
+      .transcript-tools .icon-btn {
+        width: 32px;
+        height: 36px;
+      }
     }
     .jump {
       position: absolute;
@@ -361,6 +385,8 @@ export class Transcript implements OnDestroy {
   readonly generation = input(0);
   /** The connection the transcript's session belongs to (subagent card links). */
   readonly connectionId = input('');
+  readonly controlsInHeader = input(false);
+  readonly controls = viewChild<TemplateRef<unknown>>('controlsTemplate');
 
   private readonly persistence = inject(PersistenceStore);
   readonly broadcast = inject(ExpandBroadcast);

@@ -146,6 +146,12 @@ import { Markdown } from '../../../ui/markdown';
       gap: 6px;
       align-items: baseline;
     }
+    @media (width <= 600px) {
+      .plan-body {
+        max-height: calc(var(--visible-height, 100dvh) * 0.2);
+        overflow-y: auto;
+      }
+    }
   `,
 })
 export class PlanPanel {

@@ -154,6 +154,15 @@ interface BarOption {
       color: var(--accent);
       border-color: var(--accent-border);
     }
+    @media (width <= 600px), (pointer: coarse) {
+      .pill-btn,
+      .pill-btn.is-model,
+      .toggle {
+        min-height: 32px;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+      }
+    }
   `,
 })
 export class ConfigBar {
