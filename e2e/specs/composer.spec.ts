@@ -136,6 +136,26 @@ test.describe('composer and turns', () => {
     await settled(page, agent);
   });
 
+  test('a disconnect keeps the attach button and blames no agent', async ({ page, agent }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    await openSeededSession(page, agent);
+    const session = new SessionPage(page);
+    await expect(session.composer.attachButton).toBeVisible();
+
+    // The socket drops. The handshake's answer is remembered through the
+    // outage: the attach button stays — attachments queue in this tab until
+    // the send — and no hint claims the agent stopped accepting images.
+    agent.faults.dropSockets('now');
+    const conn = new Rail(page).connection('fake-v2');
+    await expect(conn.row).toHaveAttribute('title', /reconnecting/i);
+    await expect(session.composer.attachButton).toBeVisible();
+    await expect(session.composer.noImagesHint).toHaveCount(0);
+    await expect(session.composer.send).toBeDisabled();
+    await expect(conn.row).toHaveAttribute('title', /Connected/i);
+    await settled(page, agent);
+  });
+
   test('a v1 agent blocks the send while it works and buffers the draft', async ({
     page,
     agent,

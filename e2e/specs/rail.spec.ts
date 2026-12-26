@@ -183,6 +183,50 @@ test.describe('rail and projects', () => {
     await settled(page, agent);
   });
 
+  test('window focus refreshes the rail only when the listing is older than the focus window', async ({
+    page,
+    agent,
+  }) => {
+    // The focus window is seconds the suite will not wait out — a slow
+    // machine could age the load's own listing past it — so this spec moves
+    // the wall clock the app reads: a named browser-API patch, like
+    // activity.spec's decay clock. Timers stay real: the transport's
+    // timeouts need them.
+    await page.addInitScript(`
+      const real = Date.now.bind(Date);
+      window.__amcClockOffset = 0;
+      Date.now = () => real() + (window.__amcClockOffset || 0);
+    `);
+    await seed(page, agent, { connections: [{ profile: 'v2', expanded: true }] });
+    await page.goto('/');
+    // Auto-connect's own listing runs at the load; wait it out so the mark
+    // counts only what the focus events ask for.
+    await settled(page, agent);
+    const mark = agent.log.mark();
+    // A focus while the listing is fresh: pulling the clock back makes the
+    // listing's age negative, so the window can never have passed on a
+    // slow machine. Nothing is re-listed.
+    await page.evaluate('window.__amcClockOffset = -30000');
+    await page.evaluate('window.dispatchEvent(new Event("focus"))');
+    await settled(page, agent);
+    expect(agent.log.count('session/list', mark)).toBe(0);
+    // The same event past the focus window lists again: 14 seeded sessions,
+    // five per page.
+    await page.evaluate('window.__amcClockOffset = 6000');
+    await page.evaluate('window.dispatchEvent(new Event("focus"))');
+    await settled(page, agent);
+    expect(agent.log.count('session/list', mark)).toBe(3);
+    // A collapsed row is not refreshed even when the listing is stale: the
+    // clock keeps moving but the count holds.
+    const conn = new Rail(page).connection('fake-v2');
+    await conn.expandButton.click();
+    await page.evaluate('window.__amcClockOffset = 20000');
+    await page.evaluate('window.dispatchEvent(new Event("focus"))');
+    await settled(page, agent);
+    expect(agent.log.count('session/list', mark)).toBe(3);
+    await settled(page, agent);
+  });
+
   test('an expanded project previews its ten most recent sessions', async ({ page, agent }) => {
     // A listing that carries a whole project in one answer, the way an
     // agent without paging does: every count the rail states is exact.

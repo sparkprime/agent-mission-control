@@ -69,9 +69,7 @@ export class ConnectionService implements ConnectionHost {
           this.runtimesInternal().forEach((r) => r.ping());
       });
       window.addEventListener('focus', () => {
-        for (const runtime of this.runtimesInternal()) {
-          if (runtime.status() === 'ready' && runtime.expanded()) void runtime.refresh();
-        }
+        this.runtimesInternal().forEach((r) => r.refreshOnFocus());
       });
     }
   }

@@ -191,7 +191,7 @@ const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/web
 
       @if (disabledReason()) {
         <div class="disabled-note">{{ disabledReason() }}</div>
-      } @else if (!imagesAllowed()) {
+      } @else if (imagesAllowed() === false) {
         <div class="hint-line faint">This agent does not accept image attachments.</div>
       }
     </div>
@@ -472,9 +472,18 @@ export class Composer {
   });
   readonly commands = computed(() => this.model().state().commands);
 
-  readonly imagesAllowed = computed(
-    () => this.open()?.connection.capabilities()?.prompt.image === true,
-  );
+  /**
+   * The agent's answer on image prompts: true where it advertises them
+   * (negotiated at the handshake, and remembered through a disconnect — an
+   * outage must not make the composer claim the agent stopped accepting
+   * them), false where it advertises none, and null while nothing has been
+   * negotiated. Attach, paste and drop queue in this tab until the send, so
+   * a disconnected composer that still takes them loses nothing.
+   */
+  readonly imagesAllowed = computed<boolean | null>(() => {
+    const caps = this.open()?.connection.capabilities();
+    return caps ? caps.prompt.image === true : null;
+  });
   readonly acceptTypes = computed(() => ACCEPTED_IMAGE_TYPES.join(','));
 
   /**

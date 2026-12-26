@@ -655,7 +655,7 @@ class CapabilityMatrix {
                   <li>
                     <span class="recipe-name">codex</span>
                     <span class="recipe-cmds">
-                      <code>npm install -g codex-acp</code>
+                      <code>npm install -g @agentclientprotocol/codex-acp</code>
                       <code>websocketd --port 4099 codex-acp</code>
                     </span>
                     <code class="recipe-url">ws://localhost:4099</code>

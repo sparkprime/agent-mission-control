@@ -230,7 +230,7 @@ test.describe('connections', () => {
     await expect(hints).toContainText('npm install -g claude-agent-acp');
     await expect(hints).toContainText('websocketd --port 4098 claude-agent-acp');
     await expect(hints).toContainText('ws://localhost:4098');
-    await expect(hints).toContainText('npm install -g codex-acp');
+    await expect(hints).toContainText('npm install -g @agentclientprotocol/codex-acp');
     await expect(hints).toContainText('websocketd --port 4099 codex-acp');
     await expect(hints).toContainText('ws://localhost:4099');
     // The single-user-machine caveat travels with the recipes.

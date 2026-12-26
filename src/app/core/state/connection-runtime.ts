@@ -7,6 +7,7 @@
 import { computed, signal, type Signal, type WritableSignal } from '@angular/core';
 import type {
   ActivityState,
+  AgentCapabilities,
   AuthMethod,
   BackgroundItem,
   PendingRequest,
@@ -131,11 +132,30 @@ const CANCEL_QUIET_MS = 5_000;
  * continue past a listing cut off here.
  */
 const MAX_LIST_PAGES = 100;
+/**
+ * How old a completed listing may be before the next window focus refreshes
+ * it. ACP has no notification for list-level changes — a session created by
+ * another client becomes visible only through a new listing — so focus is a
+ * refresh trigger, but focus also fires on every tab return and every click
+ * back from another window; a listing younger than this window is fresh
+ * enough to keep, and re-listing it would only churn.
+ */
+const FOCUS_REFRESH_MIN_AGE_MS = 5000;
 
 /**
  * One configured connection: its socket and negotiated adapter (while
  * connected), status, and paged session list. The rail and the session view
  * share it.
+ *
+ * **The socket is a door, not a store.** Everything the agent answered
+ * while the connection was ready — the handshake (protocol version,
+ * capabilities, agent info, auth methods), the session list, a session's
+ * activity, the subagent associations — lives here and survives a
+ * disconnect, which is a status change: the door closes (`sessionApi` is
+ * null; in-flight replay windows and held requests die with the socket,
+ * their other end being gone) but no knowledge is destroyed.
+ * `teardownAdapter` only closes the door. `discardSessionList` — the
+ * policy for ends that stop trying — is the one deliberate exception.
  *
  * The session list is the agent's, fetched in pages and never persisted; what
  * it holds was reported by a connection that was ready. A connection that
@@ -156,10 +176,12 @@ const MAX_LIST_PAGES = 100;
  * some agents list no session without messages; the fallback retires the
  * moment the agent lists the session, so the agent's later omission ends the
  * row — a session the agent listed and no longer lists is gone. The list is
- * refreshed when a rail row opens,
- * on window focus (for ready, expanded connections), on request, and after a
- * session turns out not to exist. A `session_info_update` updates the listed
- * title and time.
+ * refreshed when a rail row opens, on window focus (for ready, expanded
+ * connections, and only when the last complete listing is older than
+ * `FOCUS_REFRESH_MIN_AGE_MS` — focus fires on every tab return and every
+ * click back from another window, and a listing seconds old is fresh), on
+ * request, and after a session turns out not to exist. A
+ * `session_info_update` updates the listed title and time.
  *
  * A released session keeps running on the agent, so its requests must keep a
  * home: requests that arrive while no view subscribes the session, and the
@@ -214,6 +236,16 @@ export class ConnectionRuntime {
    * it: a session can be opened while the first connect is still in flight.
    */
   private readonly adapterInternal = signal<AgentAdapter | null>(null);
+  /**
+   * The knowledge of the last successful handshake — protocol version and
+   * capabilities — stored beside the adapter rather than derived from it:
+   * the socket is a door, not a store, and a disconnect closes the door
+   * without discarding what the agent answered while the connection was
+   * ready (a reconnect re-negotiates it). `agentInfo` and `authMethods`
+   * are the same kind of knowledge, in their own signals. Null only until
+   * the first successful connect.
+   */
+  private lastHandshake: { version: 1 | 2; capabilities: AgentCapabilities } | null = null;
   private readyPromise: Promise<AgentAdapter> | null = null;
   private backoffTimer: ReturnType<typeof setTimeout> | null = null;
   private consecutiveFailures = 0;
@@ -300,7 +332,9 @@ export class ConnectionRuntime {
 
   // -- reactive views -------------------------------------------------------
 
-  readonly capabilities = computed(() => this.adapterInternal()?.capabilities ?? null);
+  readonly capabilities = computed(
+    () => this.adapterInternal()?.capabilities ?? this.lastHandshake?.capabilities ?? null,
+  );
   /**
    * The `open the server's page` link, offered in the rail's error pane when
    * the last failure may be a certificate this browser has not accepted yet.
@@ -316,8 +350,13 @@ export class ConnectionRuntime {
   readonly projects: Signal<Project[]> = computed(() =>
     buildProjectIndex(this.id, this.sessions(), this.subagents.associations()),
   );
-  readonly version = computed(() => this.adapterInternal()?.version ?? null);
+  readonly version = computed(
+    () => this.adapterInternal()?.version ?? this.lastHandshake?.version ?? null,
+  );
 
+  /** The door the outage closes: null while the adapter is torn down, so a
+   * request can never go out on a dead socket. Knowledge stays; requests
+   * do not. */
   readonly sessionApi = computed<SessionApi | null>(
     () => this.adapterInternal()?.sessionApi ?? null,
   );
@@ -445,6 +484,7 @@ export class ConnectionRuntime {
         throw new Error('Connection removed');
       }
       this.adapterInternal.set(adapter);
+      this.lastHandshake = { version: adapter.version, capabilities: adapter.capabilities };
       this.consecutiveFailures = 0;
       this.reconnectCycleActive = false;
       this.agentInfo.set(adapter.agentInfo);
@@ -924,6 +964,12 @@ export class ConnectionRuntime {
 
   /** Coalesces concurrent `refresh()` calls: one in-flight list. */
   private refreshInFlight: Promise<void> | null = null;
+  /**
+   * When the last complete full listing ended (epoch ms); null when none
+   * has. Only a completed listing retires the focus refresh — a failed one
+   * and a project's partial load say nothing about the whole list's age.
+   */
+  private lastListedAt: number | null = null;
 
   /** Reload the whole listing, replacing it (fallbacks are kept). */
   refresh(): Promise<void> {
@@ -933,6 +979,19 @@ export class ConnectionRuntime {
     });
     this.refreshInFlight = promise;
     return promise;
+  }
+
+  /**
+   * The window-focus refresh: nothing but the listing's own age gates it,
+   * because a younger one is fresh (see `FOCUS_REFRESH_MIN_AGE_MS`). The
+   * ready-and-expanded check lives here so the focus policy is defined in
+   * one place, not in every listener that calls this.
+   */
+  refreshOnFocus(): void {
+    if (this.status() !== 'ready' || !this.expanded()) return;
+    if (this.lastListedAt !== null && Date.now() - this.lastListedAt < FOCUS_REFRESH_MIN_AGE_MS)
+      return;
+    void this.refresh();
   }
 
   private async refreshOnce(): Promise<void> {
@@ -958,6 +1017,7 @@ export class ConnectionRuntime {
       this.confirmListedSessions(listed);
       this.projectCursors.clear();
       this.sessions.set(this.mergeSessions(listed));
+      this.lastListedAt = Date.now();
     } catch (err) {
       if (!this.isConnectionLost(err)) this.errorText.set(this.describeError(err));
     } finally {
