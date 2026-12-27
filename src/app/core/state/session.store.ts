@@ -29,6 +29,7 @@ import type {
   SubagentAssociation,
   TaggedSessionEvent,
 } from '../acp/model/types';
+import { rpcErrorDetail } from '../acp/protocol/agent';
 import { RpcError } from '../acp/transport/wire';
 import { ConnectionService } from './connection.service';
 import type { ConnectionRuntime } from './connection-runtime';
@@ -428,6 +429,7 @@ export class SessionStore {
    * the agent can reopen sessions.
    */
   async startNew(connId: string, cwd: string): Promise<string | null> {
+    this.openError.set(null);
     const connection = this.connections.get(connId);
     if (!connection) return null;
     try {
@@ -454,7 +456,10 @@ export class SessionStore {
       await this.applyRememberedModels(connection, result.sessionId, result.configOptions ?? []);
       return result.sessionId;
     } catch (err) {
-      this.openError.set({ title: 'Could not create the session', detail: describeError(err) });
+      this.openError.set({
+        title: 'Could not create the session',
+        detail: describeCreateError(err),
+      });
       return null;
     }
   }
@@ -971,6 +976,13 @@ export class SessionStore {
 function describeError(err: unknown): string {
   if (err instanceof RpcError) return `${err.message} (code ${err.code})`;
   return err instanceof Error ? err.message : String(err);
+}
+
+function describeCreateError(err: unknown): string {
+  if (!(err instanceof RpcError)) return describeError(err);
+  const title = `${err.code} ${err.message}`;
+  const detail = rpcErrorDetail(err);
+  return detail ? `${title} — ${detail}` : title;
 }
 
 function isConnectionLost(err: unknown): boolean {

@@ -40,7 +40,7 @@ export interface FaultsApi {
   /** Never answer; the handler does not run. */
   hang(method: string, opts?: Scope): void;
   /** Answer with an RPC error; the handler does not run. */
-  error(method: string, err: { code: number; message: string }, opts?: Scope): void;
+  error(method: string, err: { code: number; message: string; data?: unknown }, opts?: Scope): void;
   /** Answer with a canned result; the handler does not run. */
   respond(method: string, result: unknown, opts?: Scope): void;
   /** The handler runs, but the answer is lost. */

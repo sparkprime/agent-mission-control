@@ -1,15 +1,26 @@
 /**
  * `/c/:connectionId/d/:cwd/new`: creates a session, then redirects to its
- * route. This is the only route that creates one.
+ * route or shows the creation error.
  */
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { SessionStore } from '../../core/state/session.store';
 
 @Component({
   selector: 'app-new-session-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: ` <div class="pane-status"><span class="spinner"></span> Creating session…</div> `,
+  template: `
+    @if (error(); as failure) {
+      <div class="pane-error" role="alert">
+        <h2>{{ failure.title }}</h2>
+        @if (failure.detail) {
+          <p>{{ failure.detail }}</p>
+        }
+      </div>
+    } @else {
+      <div class="pane-status"><span class="spinner"></span> Creating session…</div>
+    }
+  `,
   styles: `
     :host {
       display: flex;
@@ -23,12 +34,18 @@ import { SessionStore } from '../../core/state/session.store';
       gap: 10px;
       color: var(--text-muted);
     }
+    .pane-error {
+      padding: var(--pad-lg);
+      overflow-wrap: anywhere;
+      text-align: center;
+    }
   `,
 })
 export class NewSessionPage {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly sessionStore = inject(SessionStore);
+  protected readonly error = signal<{ title: string; detail?: string } | null>(null);
 
   constructor() {
     // One-shot by design: this transient page creates exactly one session
@@ -42,6 +59,8 @@ export class NewSessionPage {
     void this.sessionStore.startNew(connectionId, cwd).then((sessionId) => {
       if (sessionId) {
         void this.router.navigate(['/c', connectionId, 'd', cwd, 's', sessionId]);
+      } else {
+        this.error.set(this.sessionStore.openError() ?? { title: 'Could not create the session' });
       }
     });
   }

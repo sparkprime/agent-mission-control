@@ -31,7 +31,7 @@ export const PROFILES: readonly Profile[] = ['v2', 'v1', 'v1-minimal', 'no-list'
 export type FaultAction =
   | { t: 'delay'; ms: number }
   | { t: 'hang' }
-  | { t: 'error'; code: number; message: string }
+  | { t: 'error'; code: number; message: string; data?: unknown }
   | { t: 'respond'; result: unknown }
   | { t: 'dropResponse' };
 
@@ -479,7 +479,11 @@ export class Wire implements Transport {
         this.respondRaw(id, {
           jsonrpc: '2.0',
           id,
-          error: { code: fault.action.code, message: fault.action.message },
+          error: {
+            code: fault.action.code,
+            message: fault.action.message,
+            data: fault.action.data,
+          },
         });
         return;
       case 'respond':

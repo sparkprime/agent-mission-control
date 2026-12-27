@@ -6,6 +6,12 @@ import { SessionPage, Transcript } from '../pages/session';
 import { openSeededSession } from '../pages/flows';
 import type { Profile } from '../fake-agent/wire';
 
+const locationNotFound = {
+  code: -32603,
+  message: 'Internal error: Internal service failure',
+  data: { errorName: 'LocationNotFoundError' },
+};
+
 /**
  * Opening a session: rail click, deep link, a new session from the rail
  * or the session header's +, the expected RPC set, and the failure paths.
@@ -278,6 +284,45 @@ test.describe('opening a session', () => {
     ).toBeVisible();
     await settled(page, agent);
     expect(agent.log.count('session/delete')).toBe(0);
+  });
+
+  test('the new-session dialog shows the agent error detail and allows correction', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    const conn = new Rail(page).connection('fake-v2');
+    await conn.expand();
+    await conn.newSessionInButton.click();
+    agent.faults.error('session/new', locationNotFound, { once: true });
+
+    const cwd = '/home/user/missing';
+    const dialog = new AddProjectDialog(page);
+    await dialog.fill(cwd);
+    await dialog.create.click();
+    await expect(dialog.error).toHaveText(
+      '-32603 Internal error: Internal service failure — LocationNotFoundError',
+    );
+
+    await dialog.fill('/home/user/agent-mission-control');
+    await dialog.create.click();
+    await expect(new SessionPage(page).composer.textarea).toBeVisible();
+  });
+
+  test('the new-session route shows the agent error detail', async ({ page, agent }) => {
+    await seed(page, agent, { connections: [{ profile: 'v1' }] });
+    agent.faults.error(
+      'session/new',
+      { code: -32002, message: 'Resource not found', data: 'The workspace was removed.' },
+      { once: true },
+    );
+
+    const cwd = '/home/user/missing';
+    await page.goto(`/c/c-e2e-1/d/${encodeURIComponent(cwd)}/new`);
+    const error = page.getByRole('alert').filter({ hasText: 'Could not create the session' });
+    await expect(error).toContainText('-32002 Resource not found — The workspace was removed.');
+    await expect(page.getByText('Creating session…')).toHaveCount(0);
   });
 
   test('a dropped session/new response surfaces in the new-session dialog', async ({

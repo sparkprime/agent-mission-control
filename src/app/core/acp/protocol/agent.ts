@@ -18,10 +18,16 @@ import type {
   ElicitationRequest,
   PermissionRequest,
 } from '../model/types';
-import type { JsonRpcId } from '../transport/wire';
-import { asObject } from './wire-helpers';
+import type { JsonRpcId, RpcError } from '../transport/wire';
+import { asObject, asString } from './wire-helpers';
 
 export type Unsubscribe = () => void;
+
+/** Some agents put an additional message or error name in the optional RPC data. */
+export function rpcErrorDetail(error: RpcError): string | null {
+  const data = asObject(error.data);
+  return asString(error.data) ?? asString(data?.message) ?? asString(data?.errorName);
+}
 
 /**
  * Session operations, implemented per version. Methods that return a promise
