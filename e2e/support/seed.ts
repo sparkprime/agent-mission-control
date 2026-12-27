@@ -27,6 +27,7 @@ const TAB_SEED_MARKER = 'amc-e2e-tab-seeded';
 const DEFAULT_PREFS: DisplayPreferences = {
   theme: 'system',
   density: 'comfortable',
+  projectLayout: 'flat',
   collapseThinking: true,
   collapseToolCalls: true,
   enterToSend: true,

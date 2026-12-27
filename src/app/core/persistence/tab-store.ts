@@ -24,7 +24,7 @@ import { computed, Injectable, signal } from '@angular/core';
 export interface RailState {
   /** Expanded connection ids. */
   connections: Record<string, boolean>;
-  /** `${connectionId}\u0000${cwd}` → expanded (see `projectKey`). */
+  /** `${connectionId}\u0000${cwd}` → folder or project expanded (see `projectKey`). */
   projects: Record<string, boolean>;
   /** `${connectionId}\u0000${parentSessionId}` → subagent children expanded. */
   subagents: Record<string, boolean>;

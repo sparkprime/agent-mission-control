@@ -132,6 +132,7 @@ export interface PersistedConnection {
 export interface DisplayPreferences {
   theme: 'system' | 'light' | 'dark';
   density: 'comfortable' | 'compact';
+  projectLayout: 'flat' | 'folder-tree';
   collapseThinking: boolean;
   collapseToolCalls: boolean;
   /** `true`: Enter sends, Shift+Enter newline. `false`: the reverse. */
@@ -229,6 +230,7 @@ function defaultPreferences(): DisplayPreferences {
   return {
     theme: 'system',
     density: 'comfortable',
+    projectLayout: 'flat',
     collapseThinking: true,
     collapseToolCalls: true,
     enterToSend: true,

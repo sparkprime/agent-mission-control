@@ -7,7 +7,7 @@ import { SessionPage, Transcript } from '../pages/session';
 /**
  * The shell around the routed screens: the rail's visibility toggle, the
  * resize handle (keyboard and pointer) with its size bounds, and the narrow
- * viewport where the rail becomes a drawer over a backdrop. Visibility and
+ * viewport where the rail becomes a full-screen panel. Visibility and
  * width are this tab's (`core/persistence/tab-store.ts`): a reload keeps
  * them.
  */
@@ -73,26 +73,22 @@ test.describe('the shell', () => {
     await settled(page, agent);
   });
 
-  test('a narrow viewport turns the rail into a drawer over a backdrop', async ({
-    page,
-    agent,
-  }) => {
+  test('a narrow viewport makes the rail fill the screen', async ({ page, agent }) => {
     await page.setViewportSize({ width: 800, height: 600 });
     const show = page.getByRole('button', { name: 'Show sessions' });
     await expect(railPane(page)).toBeHidden();
     await show.click();
-    const backdrop = page.locator('.drawer-backdrop');
-    await expect(backdrop).toBeVisible();
-    // A drawer cannot be resized; the backdrop closes it.
+    await expect(railPane(page)).toHaveCSS('width', '800px');
+    await expect(railPane(page)).toHaveCSS('height', '600px');
     await expect(page.locator('.resize-handle')).toBeHidden();
-    await backdrop.click();
+    await page.getByRole('button', { name: 'Hide sessions' }).click();
     await expect(railPane(page)).toBeHidden();
     await expect(show).toBeFocused();
-    // Closing the drawer does not change the wide sidebar's visibility.
+    // Closing the panel does not change the wide sidebar's visibility.
     await page.setViewportSize({ width: 1280, height: 720 });
-    await expect(backdrop).toHaveCount(0);
     await expect(railPane(page)).toBeVisible();
     await expect(page.locator('.resize-handle')).toBeVisible();
+    await expect(railPane(page)).toHaveCSS('width', '360px');
     await settled(page, agent);
   });
 });
@@ -111,6 +107,7 @@ test.describe('on a phone', () => {
     const drawer = page.getByRole('dialog', { name: 'Session navigation' });
     await expect(drawer).toBeHidden();
     await show.tap();
+    await expect(drawer).toHaveCSS('width', '320px');
     await expect(drawer.getByRole('button', { name: 'Hide sessions' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(show).toBeFocused();

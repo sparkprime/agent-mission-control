@@ -27,7 +27,7 @@ import { PageTitle } from './title';
 
 /**
  * The rail is resizable (200–520px, also by arrow keys on its separator) and
- * collapsible. At 900px and below it becomes a drawer with its own transient
+ * collapsible. At 900px and below it becomes a full-screen panel with its own transient
  * visibility; wide layouts use this tab's stored visibility and width.
  */
 @Component({
@@ -79,12 +79,6 @@ import { PageTitle } from './title';
             ></div>
           }
         </aside>
-      }
-      @if (drawerOpen()) {
-        <!-- A backdrop is a pointer-only convenience: keyboard users hide the rail
-             via the "Hide sessions" button inside it. -->
-        <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events, @angular-eslint/template/interactive-supports-focus -->
-        <div class="drawer-backdrop" (click)="hideRail()"></div>
       }
       <main class="main-pane" [inert]="drawerOpen()">
         @if (narrow()) {
@@ -218,18 +212,12 @@ import { PageTitle } from './title';
       }
       .rail-pane {
         position: absolute;
-        left: env(safe-area-inset-left);
-        top: env(safe-area-inset-top);
-        bottom: env(safe-area-inset-bottom);
-        width: min(88%, 340px);
+        inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+          env(safe-area-inset-left);
+        min-width: 0;
+        max-width: none;
+        border-right: 0;
         z-index: 40;
-        box-shadow: var(--shadow);
-      }
-      .drawer-backdrop {
-        position: absolute;
-        inset: 0;
-        background: rgb(0 0 0 / 0.35);
-        z-index: 30;
       }
       .mobile-nav {
         display: flex;

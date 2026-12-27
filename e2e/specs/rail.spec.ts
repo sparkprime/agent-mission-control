@@ -29,6 +29,99 @@ test.describe('rail and projects', () => {
     expect(labels).toEqual(['agent-mission-control', 'ui', 'notes']);
   });
 
+  test('folder tree is optional, compact and independent on each connection', async ({
+    page,
+    agent,
+    allow,
+  }) => {
+    const cwd = '/work/team/tools';
+    agent.addSessions('v2', [
+      { cwd, title: 'Tools status' },
+      { cwd: cwd + '/zeta', title: 'Zeta status' },
+      { cwd: cwd + '/alpha', title: 'Alpha status' },
+    ]);
+    agent.addSessions('v1', [{ cwd, title: 'Other tools status' }]);
+    const [primary] = await seed(page, agent, {
+      connections: [
+        { profile: 'v2', expanded: true },
+        { profile: 'v1', expanded: true },
+      ],
+    });
+    await page.goto('/');
+    const rail = new Rail(page);
+    const conn = rail.connection('fake-v2');
+    const other = rail.connection('fake-v1');
+    await expect(conn.project('alpha').node).toBeVisible();
+
+    await rail.settingsLink.click();
+    const layout = page.getByLabel('Project layout');
+    await expect(layout).toHaveValue('flat');
+    await layout.selectOption({ label: 'Folder tree' });
+    const folder = conn.section.getByRole('button', { name: '/work/team', exact: true });
+    const otherFolder = other.section.getByRole('button', { name: '/work/team', exact: true });
+    await expect(conn.project('tools').node).toBeHidden();
+    await folder.click();
+    await expect(otherFolder).toHaveAttribute('aria-expanded', 'false');
+
+    const tools = conn.project('tools');
+    await expect(tools.labelLink).toHaveAttribute(
+      'href',
+      '/c/' + primary.id + '/d/' + encodeURIComponent(cwd),
+    );
+    await expect(conn.project('alpha').node).toBeHidden();
+    await tools.expand();
+    await expect(tools.sessionRow('Tools status')).toBeVisible();
+    await expect(conn.section.locator('.proj-label, .session-title')).toHaveText([
+      'tools',
+      'alpha',
+      'zeta',
+      'Tools status',
+    ]);
+
+    allow.socketClose();
+    await page.reload();
+    await expect(layout).toHaveValue('folder-tree');
+    await expect(tools.sessionRow('Tools status')).toBeVisible();
+    await expect(otherFolder).toHaveAttribute('aria-expanded', 'false');
+    await layout.selectOption({ label: 'Flat' });
+    await expect(folder).toBeHidden();
+    await expect(conn.project('alpha').node).toBeVisible();
+    await expect(tools.sessionRow('Tools status')).toBeVisible();
+  });
+
+  test('a project deep link reveals folder ancestors once, before listing', async ({
+    page,
+    agent,
+  }) => {
+    const cwd = 'C:\\work\\engine\\src\\repo\\packages\\widget';
+    agent.addSessions('v2', [
+      { cwd: 'C:\\work', title: 'Workspace status' },
+      { cwd: 'C:\\work\\engine', title: 'Engine status' },
+      { cwd: 'C:\\work\\engine\\src', title: 'Source status' },
+      { cwd: 'C:\\work\\engine\\src\\repo', title: 'Repo status' },
+      { cwd, title: 'Widget status' },
+    ]);
+    const [connection] = await seed(page, agent, { prefs: { projectLayout: 'folder-tree' } });
+    await page.goto('/c/' + connection.id + '/d/' + encodeURIComponent(cwd));
+
+    const conn = new Rail(page).connection('fake-v2');
+    const folder = conn.section.getByRole('button', { name: 'packages', exact: true });
+    const widget = conn.project('widget');
+    await expect(conn.project('C:\\work').sessionRow('Workspace status')).toBeVisible();
+    await expect(folder).toHaveAttribute('aria-expanded', 'true');
+    await expect(widget.sessionRow('Widget status')).toBeVisible();
+    const folderLeft = await folder.evaluate((row) => row.getBoundingClientRect().left);
+    const widgetLeft = await widget.node.evaluate((row) => row.getBoundingClientRect().left);
+    expect(widgetLeft).toBeGreaterThan(folderLeft);
+
+    await widget.sessionRow('Widget status').click();
+    await expect(widget.sessionRow('Widget status')).toHaveAttribute('aria-current', 'page');
+    await folder.click();
+    await expect(widget.node).toBeHidden();
+    await expect(new SessionPage(page).composer.textarea).toBeEnabled();
+    await settled(page, agent);
+  });
+
   test('projects are derived from cwd, with a parent folder for duplicate basenames', async ({
     page,
     agent,

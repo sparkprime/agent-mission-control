@@ -42,16 +42,6 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** A stable colour derived from `text`, so the same name always gets the same colour. */
-export function colorFor(text: string): string {
-  let hash = 0;
-  for (let i = 0; i < text.length; i++) {
-    hash = (hash * 31 + text.charCodeAt(i)) | 0;
-  }
-  const hue = Math.abs(hash) % 360;
-  return `hsl(${hue} 45% 55%)`;
-}
-
 /** The user-facing label for a stop reason; unknown reasons are shown as sent. */
 export function stopReasonLabel(reason: string | null): string {
   switch (reason) {

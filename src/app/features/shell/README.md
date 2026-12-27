@@ -6,4 +6,4 @@ The frame around every screen: the rail on the left and a main pane holding exac
 
 Screens are laid out inside the main pane. On wide screens, hiding the rail floats a "Show sessions" button and a Settings link over the pane's top-left corner. `--head-inset` keeps the session and browse headers clear of those buttons.
 
-At 900px and below, a top bar provides Sessions and Settings. The rail opens as a modal drawer and closes on navigation, Escape or backdrop click. Its open state is independent of the wide-screen sidebar preference. The shell follows the visual viewport at normal zoom so the on-screen keyboard leaves space for the composer; height-limited controls can use `--visible-height` with a viewport-unit fallback.
+At 900px and below, a top bar provides Sessions and Settings. The rail opens as a full-screen modal panel and closes on navigation, Escape, or the Hide sessions button. Its open state is independent of the wide-screen sidebar preference. The shell follows the visual viewport at normal zoom so the on-screen keyboard leaves space for the composer; height-limited controls can use `--visible-height` with a viewport-unit fallback.

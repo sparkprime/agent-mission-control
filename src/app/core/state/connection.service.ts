@@ -436,9 +436,17 @@ export class ConnectionService implements ConnectionHost {
   }
 
   setProjectExpanded(connectionId: string, cwd: string, expanded: boolean): void {
-    this.tab.updateRail({
-      projects: { ...this.tab.rail().projects, [projectKey(connectionId, cwd)]: expanded },
-    });
+    this.setProjectPathExpanded(connectionId, [cwd], expanded);
+  }
+
+  /** Update the directories represented by a compact row or a reveal in one tab write. */
+  setProjectPathExpanded(connectionId: string, paths: readonly string[], expanded: boolean): void {
+    const projects = this.tab.rail().projects;
+    const keys = paths.map((cwd) => projectKey(connectionId, cwd));
+    if (keys.every((key) => (projects[key] === true) === expanded)) return;
+    const next = { ...projects };
+    for (const key of keys) next[key] = expanded;
+    this.tab.updateRail({ projects: next });
   }
 
   /** A parent session's subagent children are collapsed until expanded here. */

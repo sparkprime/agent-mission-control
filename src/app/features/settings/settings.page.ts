@@ -51,6 +51,17 @@ import { ConnectionManager } from '../connections/connection-manager';
               <option value="split">Split</option>
             </select>
           </label>
+          <label class="field grow">
+            <span class="label-text">Project layout</span>
+            <select
+              class="input"
+              [value]="prefs().projectLayout"
+              (change)="set('projectLayout', $any($event.target).value)"
+            >
+              <option value="flat">Flat</option>
+              <option value="folder-tree">Folder tree</option>
+            </select>
+          </label>
         </div>
       </section>
 
@@ -140,7 +151,13 @@ import { ConnectionManager } from '../connections/connection-manager';
     }
     .row {
       display: flex;
+      flex-wrap: wrap;
       gap: var(--pad-lg);
+    }
+    @media (width > 600px) {
+      .row .field {
+        flex-basis: 120px;
+      }
     }
     @media (width <= 600px) {
       .row {
