@@ -11,6 +11,77 @@ import { Rail } from '../pages/rail';
 /** The shared persistence document's `localStorage` key. */
 const DOC_KEY = 'agent-mission-control:v1';
 
+test.describe('session options on a phone', () => {
+  test.use({ viewport: { width: 320, height: 680 }, isMobile: true, hasTouch: true });
+
+  test('one chip keeps the toolbar on one row and opens every setting', async ({ page, agent }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Show sessions' }).tap();
+    await openSeededSession(page, agent);
+
+    const { composer, permission } = new SessionPage(page);
+    const chip = page.getByRole('button', { name: 'Options', exact: true });
+    const panel = page.getByRole('dialog', { name: 'Session options' });
+    const toolbar = page.getByRole('toolbar', { name: 'Session configuration' });
+    const expectOneRow = async (action: Locator) => {
+      for (const control of [composer.attachButton, chip, action]) {
+        await expect(control).toBeInViewport({ ratio: 1 });
+      }
+      const [attach, options, send] = await Promise.all(
+        [composer.attachButton, chip, action].map((control) => control.boundingBox()),
+      );
+      expect(attach?.y).toBe(options?.y);
+      expect(options?.y).toBe(send?.y);
+    };
+
+    await expect(toolbar.getByRole('button')).toHaveCount(1);
+    await expectOneRow(composer.send);
+    await chip.tap();
+    await expect(panel.getByRole('button', { name: 'Model Sonnet 4' })).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Effort Medium' })).toBeVisible();
+    await panel.getByRole('button', { name: 'Mode Build' }).tap();
+    await picker(page).option('Plan').tap();
+    await expect(chip).toBeFocused();
+    await chip.tap();
+    await expect(panel.getByRole('button', { name: 'Mode Plan' })).toBeVisible();
+    const autoCompact = panel.getByRole('switch', { name: 'Auto-compact' });
+    await autoCompact.tap();
+    await expect(autoCompact).toHaveAttribute('aria-checked', 'false');
+    await page.keyboard.press('Escape');
+    await expect(chip).toBeFocused();
+
+    const { sessionId } = await currentOpenSession(page);
+    const longModel = `OpenRouter / ${'LongModelName'.repeat(8)}`;
+    agent.push(sessionId, {
+      sessionUpdate: 'config_option_update',
+      configOptions: [
+        {
+          configId: 'model',
+          name: 'Model',
+          category: 'model',
+          type: 'select',
+          currentValue: 'long',
+          options: [{ value: 'long', name: longModel }],
+        },
+      ],
+    });
+    await chip.tap();
+    const model = panel.getByRole('button', { name: `Model ${longModel}` });
+    await expect(model).toBeInViewport({ ratio: 1 });
+    expect(await model.evaluate((row) => row.scrollWidth)).toBeLessThanOrEqual(
+      await model.evaluate((row) => row.clientWidth),
+    );
+    await panel.getByRole('button', { name: 'Done' }).tap();
+    await expectOneRow(composer.send);
+    await page.setViewportSize({ width: 390, height: 680 });
+    await composer.send_('hold here');
+    await expectOneRow(composer.stop);
+    await permission.option('Allow once').tap();
+    await settled(page, agent);
+  });
+});
+
 /**
  * Config and commands: option changes round-trip through the agent, the
  * value pills and their picker (groups, filter, keyboard, booleans), the
