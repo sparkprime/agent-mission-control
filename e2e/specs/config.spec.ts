@@ -22,7 +22,7 @@ test.describe('session options on a phone', () => {
 
     const { composer, permission } = new SessionPage(page);
     const chip = page.getByRole('button', { name: 'Options', exact: true });
-    const panel = page.getByRole('dialog', { name: 'Session options' });
+    const panel = page.getByRole('region', { name: 'Session options' });
     const toolbar = page.getByRole('toolbar', { name: 'Session configuration' });
     const expectOneRow = async (action: Locator) => {
       for (const control of [composer.attachButton, chip, action]) {
@@ -34,14 +34,37 @@ test.describe('session options on a phone', () => {
       expect(attach?.y).toBe(options?.y);
       expect(options?.y).toBe(send?.y);
     };
+    const expectAboveChip = async () => {
+      await expect(panel).toBeInViewport({ ratio: 1 });
+      const bounds = (await panel.boundingBox())!;
+      const anchor = (await chip.boundingBox())!;
+      expect(anchor.y - bounds.y - bounds.height).toBeCloseTo(4, 0);
+      expect(bounds.x).toBeLessThan(anchor.x + anchor.width);
+      expect(bounds.x + bounds.width).toBeGreaterThan(anchor.x);
+    };
 
     await expect(toolbar.getByRole('button')).toHaveCount(1);
     await expectOneRow(composer.send);
     await chip.tap();
+    await expect(chip).toHaveAttribute('aria-expanded', 'true');
+    await expectAboveChip();
     await expect(panel.getByRole('button', { name: 'Model Sonnet 4' })).toBeVisible();
     await expect(panel.getByRole('button', { name: 'Effort Medium' })).toBeVisible();
-    await panel.getByRole('button', { name: 'Mode Build' }).tap();
-    await picker(page).option('Plan').tap();
+    const mode = panel.getByRole('button', { name: 'Mode Build' });
+    await mode.tap();
+    await expect(panel.getByRole('option', { name: 'Build' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expectAboveChip();
+    await panel.getByRole('button', { name: 'Back' }).tap();
+    await expect(mode).toBeFocused();
+    await mode.tap();
+    await page.keyboard.press('Escape');
+    await expect(mode).toBeFocused();
+    await mode.tap();
+    await panel.getByRole('option', { name: 'Plan' }).tap();
+    await expect(panel).toBeHidden();
     await expect(chip).toBeFocused();
     await chip.tap();
     await expect(panel.getByRole('button', { name: 'Mode Plan' })).toBeVisible();
@@ -62,7 +85,13 @@ test.describe('session options on a phone', () => {
           category: 'model',
           type: 'select',
           currentValue: 'long',
-          options: [{ value: 'long', name: longModel }],
+          options: [
+            { value: 'long', name: longModel },
+            ...Array.from({ length: 8 }, (_, index) => ({
+              value: `model-${index}`,
+              name: `Model ${index}`,
+            })),
+          ],
         },
       ],
     });
@@ -72,7 +101,14 @@ test.describe('session options on a phone', () => {
     expect(await model.evaluate((row) => row.scrollWidth)).toBeLessThanOrEqual(
       await model.evaluate((row) => row.clientWidth),
     );
-    await panel.getByRole('button', { name: 'Done' }).tap();
+    await model.tap();
+    const filter = panel.getByRole('textbox', { name: 'Filter values' });
+    await expect(filter).not.toBeFocused();
+    await filter.fill('Model 7');
+    await expect(panel.getByRole('option')).toHaveText(['Model 7']);
+    await page.touchscreen.tap(4, 4);
+    await expect(panel).toBeHidden();
+    await expect(chip).toBeFocused();
     await expectOneRow(composer.send);
     await page.setViewportSize({ width: 390, height: 680 });
     await composer.send_('hold here');

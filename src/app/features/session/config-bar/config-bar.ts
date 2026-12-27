@@ -17,8 +17,8 @@
  * in an already shown category go to the "⋯" popover, where each entry cycles
  * to its next value when clicked.
  *
- * On narrow screens an Options chip opens a dialog with all supported options
- * and their current values. Selects open the same pickers as the desktop pills.
+ * On narrow screens the Options chip anchors a popover listing all supported
+ * options and their current values. Selects show the picker inside that popover.
  *
  * The picker (`ui/picker.ts`) keeps ACP's `groupId`s as headings, checks the
  * current value, answers the arrow keys, and grows a filter box when the list
@@ -40,17 +40,20 @@
  * ACP v1's `modes` / `session/set_mode` reaches this bar as a synthesised
  * `mode` option (see `core/acp/protocol/v1.ts`), so there is one render path.
  */
-import { Dialog, DialogRef } from '@angular/cdk/dialog';
 import { BreakpointObserver } from '@angular/cdk/layout';
+import { CdkConnectedOverlay, type ConnectedPosition } from '@angular/cdk/overlay';
 import {
+  afterNextRender,
   ChangeDetectionStrategy,
   Component,
   computed,
+  ElementRef,
   effect,
   inject,
+  Injector,
   input,
   signal,
-  TemplateRef,
+  viewChild,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import type { ConfigOption } from '../../../core/acp/model/types';
@@ -58,7 +61,13 @@ import type { SessionModel } from '../../../core/state/session.model';
 import { SessionStore } from '../../../core/state/session.store';
 import { Icon } from '../../../ui/icon';
 import { MenuService } from '../../../ui/menu';
-import { PickerGroup, PickerItem, PickerService } from '../../../ui/picker';
+import {
+  PickerConfig,
+  PickerGroup,
+  PickerItem,
+  PickerPanel,
+  PickerService,
+} from '../../../ui/picker';
 
 interface BarOption {
   option: ConfigOption;
@@ -67,7 +76,7 @@ interface BarOption {
 
 @Component({
   selector: 'app-config-bar',
-  imports: [Icon],
+  imports: [CdkConnectedOverlay, Icon, PickerPanel],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="config-bar" role="toolbar" aria-label="Session configuration">
@@ -77,12 +86,76 @@ interface BarOption {
             #optionsChip
             type="button"
             class="pill-btn options-chip"
-            aria-haspopup="dialog"
-            [attr.aria-expanded]="optionsDialog() !== null"
-            (click)="openOptions(optionsPanel, optionsChip)"
+            [attr.aria-expanded]="optionsOpen()"
+            [attr.aria-controls]="optionsOpen() ? 'session-options' : null"
+            (click)="openOptions()"
           >
             Options <app-icon name="chevronDown" [size]="12" />
           </button>
+          <ng-template
+            cdkConnectedOverlay
+            [cdkConnectedOverlayOrigin]="optionsChip"
+            [cdkConnectedOverlayOpen]="optionsOpen()"
+            [cdkConnectedOverlayPositions]="optionsPositions"
+            [cdkConnectedOverlayViewportMargin]="8"
+            [cdkConnectedOverlayPush]="true"
+            [cdkConnectedOverlayHasBackdrop]="true"
+            [cdkConnectedOverlayDisableClose]="true"
+            cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+            (backdropClick)="closeOptions()"
+            (overlayKeydown)="optionsKeydown($event)"
+          >
+            <div
+              #optionsPanel
+              id="session-options"
+              class="menu-panel options-panel"
+              role="region"
+              aria-label="Session options"
+              tabindex="-1"
+            >
+              @if (mobilePicker(); as config) {
+                <button type="button" class="menu-item options-back" (click)="backToOptions()">
+                  <app-icon name="arrowLeft" [size]="14" /> Back
+                </button>
+                <app-picker-panel [config]="config" [embedded]="true" (closed)="closeOptions()" />
+              } @else {
+                <div class="options-heading">
+                  <span>Options</span>
+                  @if (pending()) {
+                    <span class="spinner" role="status" aria-label="Applying"></span>
+                  }
+                </div>
+                @for (option of supportedOptions(); track option.configId) {
+                  @if (option.type === 'boolean') {
+                    <button
+                      type="button"
+                      class="menu-item option-row"
+                      role="switch"
+                      [attr.aria-label]="option.name"
+                      [attr.aria-checked]="option.currentValue === true"
+                      [disabled]="childSession()"
+                      (click)="toggle(option)"
+                    >
+                      <span>{{ option.name }}</span>
+                      <span class="faint">{{ option.currentValue === true ? 'On' : 'Off' }}</span>
+                    </button>
+                  } @else {
+                    <button
+                      type="button"
+                      class="menu-item option-row option-select"
+                      [attr.data-config-id]="option.configId"
+                      [disabled]="childSession() || flatValues(option).length === 0"
+                      (click)="showValues(option)"
+                    >
+                      <span>{{ option.name }}</span>
+                      <span class="faint">{{ currentName(option) }}</span>
+                      <app-icon name="chevronRight" [size]="14" />
+                    </button>
+                  }
+                }
+              }
+            </div>
+          </ng-template>
         }
       } @else {
         @for (entry of barOptions(); track entry.option.configId) {
@@ -128,48 +201,10 @@ interface BarOption {
           </button>
         }
       }
-      @if (pending() && !optionsDialog()) {
+      @if (pending() && !optionsOpen()) {
         <span class="spinner" aria-label="Applying"></span>
       }
     </div>
-
-    <ng-template #optionsPanel let-anchor>
-      <div class="menu-panel options-panel">
-        <div class="options-heading">
-          <span>Options</span>
-          @if (pending()) {
-            <span class="spinner" role="status" aria-label="Applying"></span>
-          }
-          <button type="button" class="btn" (click)="optionsDialog()?.close()">Done</button>
-        </div>
-        @for (option of supportedOptions(); track option.configId) {
-          @if (option.type === 'boolean') {
-            <button
-              type="button"
-              class="menu-item option-row"
-              role="switch"
-              [attr.aria-label]="option.name"
-              [attr.aria-checked]="option.currentValue === true"
-              [disabled]="childSession()"
-              (click)="toggle(option)"
-            >
-              <span>{{ option.name }}</span>
-              <span class="faint">{{ option.currentValue === true ? 'On' : 'Off' }}</span>
-            </button>
-          } @else {
-            <button
-              type="button"
-              class="menu-item option-row"
-              [disabled]="childSession()"
-              (click)="pickFromOptions(option, anchor)"
-            >
-              <span>{{ option.name }}</span>
-              <span class="faint">{{ currentName(option) }}</span>
-            </button>
-          }
-        }
-      </div>
-    </ng-template>
   `,
   styles: `
     .config-bar {
@@ -223,7 +258,9 @@ interface BarOption {
       border-color: var(--accent-border);
     }
     .options-panel {
-      width: min(320px, calc(100vw - 32px));
+      width: min(320px, calc(100vw - 16px));
+      min-width: 0;
+      max-width: 100%;
       max-height: 70dvh;
       overflow-y: auto;
       overflow-wrap: anywhere;
@@ -232,10 +269,10 @@ interface BarOption {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding-inline: var(--pad-md);
+      padding: var(--pad-xs) var(--pad-md);
       font-weight: 600;
     }
-    .options-heading .btn,
+    .options-back,
     .option-row {
       min-height: 44px;
     }
@@ -247,6 +284,17 @@ interface BarOption {
     }
     .option-row > span {
       max-width: 100%;
+    }
+    .option-select {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+    }
+    .option-select > span {
+      grid-column: 1;
+    }
+    .option-select > app-icon {
+      grid-area: 1 / 2 / span 2;
     }
     @media (width <= 600px), (pointer: coarse) {
       .pill-btn,
@@ -269,7 +317,11 @@ export class ConfigBar {
   private readonly sessionStore = inject(SessionStore);
   private readonly menu = inject(MenuService);
   private readonly picker = inject(PickerService);
-  private readonly dialog = inject(Dialog);
+  private readonly injector = inject(Injector);
+  private readonly optionsChip = viewChild<ElementRef<HTMLButtonElement>>('optionsChip');
+  private readonly optionsPanel = viewChild<ElementRef<HTMLElement>>('optionsPanel');
+  private readonly optionsOverlay = viewChild(CdkConnectedOverlay);
+  private readonly selectedOptionId = signal<string | null>(null);
   private readonly compactViewport = toSignal(
     inject(BreakpointObserver).observe('(width <= 600px)'),
   );
@@ -280,7 +332,16 @@ export class ConfigBar {
       .config.filter((option) => option.type === 'select' || option.type === 'boolean'),
   );
   protected readonly hasOptions = computed(() => this.supportedOptions().length > 0);
-  protected readonly optionsDialog = signal<DialogRef<void> | null>(null);
+  protected readonly optionsOpen = signal(false);
+  protected readonly optionsPositions: ConnectedPosition[] = [
+    { originX: 'start', originY: 'top', overlayX: 'start', overlayY: 'bottom', offsetY: -4 },
+    { originX: 'start', originY: 'bottom', overlayX: 'start', overlayY: 'top', offsetY: 4 },
+  ];
+  protected readonly mobilePicker = computed(() => {
+    const id = this.selectedOptionId();
+    const option = this.supportedOptions().find((o) => o.configId === id && o.type === 'select');
+    return option && !this.childSession() ? this.pickerConfig(option) : null;
+  });
 
   readonly pending = this.sessionStore.pendingOption;
 
@@ -288,7 +349,10 @@ export class ConfigBar {
     effect((onCleanup) => {
       this.model();
       if (this.compact() && this.hasOptions()) {
-        onCleanup(() => this.optionsDialog()?.close());
+        onCleanup(() => {
+          this.optionsOpen.set(false);
+          this.selectedOptionId.set(null);
+        });
       }
     });
   }
@@ -366,37 +430,72 @@ export class ConfigBar {
 
   /** Opens the value picker under the pill; a child's pills are disabled and never open one. */
   protected open(option: ConfigOption, event: Event): void {
-    this.openPicker(option, event.currentTarget as HTMLElement);
-  }
-
-  protected openOptions(panel: TemplateRef<unknown>, anchor: HTMLElement): void {
-    const dialog = this.dialog.open<void>(panel, {
-      ariaLabel: 'Session options',
-      data: anchor,
-      restoreFocus: anchor,
-    });
-    this.optionsDialog.set(dialog);
-    dialog.closed.subscribe(() => this.optionsDialog.set(null));
-  }
-
-  protected pickFromOptions(option: ConfigOption, anchor: HTMLElement): void {
-    this.optionsDialog()?.close();
-    this.openPicker(option, anchor);
-  }
-
-  private openPicker(option: ConfigOption, anchor: HTMLElement): void {
     if (this.childSession()) return;
+    const config = this.pickerConfig(option);
+    if (config) this.picker.open(event.currentTarget as HTMLElement, config);
+  }
+
+  protected openOptions(): void {
+    if (this.optionsOpen()) {
+      this.closeOptions();
+      return;
+    }
+    this.optionsOpen.set(true);
+    this.focusOptionsList(null);
+  }
+
+  protected closeOptions(): void {
+    this.optionsOpen.set(false);
+    this.selectedOptionId.set(null);
+    this.optionsChip()?.nativeElement.focus({ preventScroll: true });
+  }
+
+  protected showValues(option: ConfigOption): void {
+    this.selectedOptionId.set(option.configId);
+    afterNextRender(() => this.optionsOverlay()?.overlayRef?.updatePosition(), {
+      injector: this.injector,
+    });
+  }
+
+  protected backToOptions(): void {
+    const id = this.selectedOptionId();
+    this.selectedOptionId.set(null);
+    this.focusOptionsList(id);
+  }
+
+  protected optionsKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    if (this.mobilePicker()) this.backToOptions();
+    else this.closeOptions();
+  }
+
+  private focusOptionsList(id: string | null): void {
+    afterNextRender(
+      () => {
+        const panel = this.optionsPanel()?.nativeElement;
+        if (!panel || !this.optionsOpen() || this.mobilePicker()) return;
+        this.optionsOverlay()?.overlayRef.updatePosition();
+        const buttons = [...panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+        const target = buttons.find((button) => button.dataset['configId'] === id) ?? buttons[0];
+        (target ?? panel).focus();
+      },
+      { injector: this.injector },
+    );
+  }
+
+  private pickerConfig(option: ConfigOption): PickerConfig | null {
     const groups = this.pickerGroups(option);
     const recent = this.recentItems(option);
     if (recent.length > 0) groups.unshift({ name: 'Recent', items: recent, rule: true });
-    if (groups.every((group) => group.items.length === 0)) return;
-    this.picker.open(anchor, {
+    if (groups.every((group) => group.items.length === 0)) return null;
+    return {
       label: option.name,
       description: option.description,
       groups,
       current: typeof option.currentValue === 'string' ? option.currentValue : null,
       pick: (value) => void this.sessionStore.setOption(option, value),
-    });
+    };
   }
 
   /**

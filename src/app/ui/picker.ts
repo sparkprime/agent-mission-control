@@ -13,7 +13,6 @@ import {
 } from '@angular/core';
 import { Overlay, OverlayRef } from '@angular/cdk/overlay';
 import { ComponentPortal } from '@angular/cdk/portal';
-import { ESCAPE } from '@angular/cdk/keycodes';
 import { Icon } from './icon';
 
 /**
@@ -123,7 +122,10 @@ export class PickerService {
     component.instance.closed.subscribe(() => this.close());
     ref.backdropClick().subscribe(() => this.close());
     ref.keydownEvents().subscribe((e) => {
-      if (e.keyCode === ESCAPE) this.close();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.close();
+      }
     });
   }
 
@@ -140,8 +142,26 @@ export class PickerService {
   selector: 'app-picker-panel',
   imports: [Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: `
+    .picker-panel.embedded {
+      min-width: 0;
+      border: 0;
+      box-shadow: none;
+      padding: var(--pad-sm);
+      overflow-wrap: anywhere;
+    }
+    .embedded .picker-row {
+      min-height: 44px;
+    }
+  `,
   template: `
-    <div #root class="picker-panel" tabindex="-1" (keydown)="onKey($event)">
+    <div
+      #root
+      class="picker-panel"
+      [class.embedded]="embedded()"
+      tabindex="-1"
+      (keydown)="onKey($event)"
+    >
       <div class="picker-title">{{ config().label }}</div>
       @if (config().description) {
         <div class="picker-desc">{{ config().description }}</div>
@@ -200,8 +220,9 @@ export class PickerService {
     </div>
   `,
 })
-class PickerPanel implements AfterViewInit {
+export class PickerPanel implements AfterViewInit {
   readonly config = input.required<PickerConfig>();
+  readonly embedded = input(false);
   readonly closed = output<void>();
 
   readonly query = signal('');
@@ -268,7 +289,9 @@ class PickerPanel implements AfterViewInit {
 
   ngAfterViewInit(): void {
     this.selected.set(Math.max(0, this.currentRow()));
-    (this.filter()?.nativeElement ?? this.root()?.nativeElement)?.focus();
+    // Leave the filter available without opening the phone's keyboard on entry.
+    const filter = this.embedded() ? undefined : this.filter()?.nativeElement;
+    (filter ?? this.root()?.nativeElement)?.focus({ preventScroll: true });
   }
 
   onQuery(value: string): void {
@@ -277,11 +300,6 @@ class PickerPanel implements AfterViewInit {
   }
 
   onKey(event: KeyboardEvent): void {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      this.closed.emit();
-      return;
-    }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       const options = this.options();
