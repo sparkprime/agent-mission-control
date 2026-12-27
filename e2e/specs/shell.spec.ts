@@ -81,7 +81,7 @@ test.describe('the shell', () => {
     await expect(railPane(page)).toHaveCSS('width', '800px');
     await expect(railPane(page)).toHaveCSS('height', '600px');
     await expect(page.locator('.resize-handle')).toBeHidden();
-    await page.getByRole('button', { name: 'Hide sessions' }).click();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(railPane(page)).toBeHidden();
     await expect(show).toBeFocused();
     // Closing the panel does not change the wide sidebar's visibility.
@@ -103,12 +103,22 @@ test.describe('on a phone', () => {
   }) => {
     await seed(page, agent);
     await page.goto('/');
-    const show = page.getByRole('button', { name: 'Show sessions' });
-    const drawer = page.getByRole('dialog', { name: 'Session navigation' });
+    const nav = page.getByRole('navigation', { name: 'Mission Control' });
+    const show = nav.getByRole('button', { name: 'Show sessions' });
+    const drawer = page.getByRole('dialog', { name: 'Sessions' });
+    const back = drawer.getByRole('button', { name: 'Back', exact: true });
+    const brand = nav.getByText('Mission Control');
+    await expect(brand).toBeInViewport({ ratio: 1 });
+    await page.evaluate(() => document.fonts.ready);
+    await expect.poll(() => brand.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(show).toHaveText('Sessions');
+    await expect(show).toBeInViewport({ ratio: 1 });
+    await expect(nav.getByRole('link', { name: 'Settings' })).toBeInViewport({ ratio: 1 });
     await expect(drawer).toBeHidden();
     await show.tap();
     await expect(drawer).toHaveCSS('width', '320px');
-    await expect(drawer.getByRole('button', { name: 'Hide sessions' })).toBeFocused();
+    await expect(drawer.getByRole('heading', { name: 'Sessions' })).toBeVisible();
+    await expect(back).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(show).toBeFocused();
 
@@ -137,6 +147,11 @@ test.describe('on a phone', () => {
     });
 
     await page.setViewportSize({ width: 320, height: 680 });
+    await show.tap();
+    await back.tap();
+    await expect(show).toBeFocused();
+    await expect(session.composer.textarea).toHaveValue('A draft from my phone');
+
     await show.tap();
     await drawer.getByRole('link', { name: 'Settings' }).tap();
     await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();

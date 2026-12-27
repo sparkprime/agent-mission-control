@@ -46,26 +46,42 @@ import { PageTitle } from './title';
           [attr.role]="narrow() ? 'dialog' : null"
           [attr.tabindex]="narrow() ? -1 : null"
           [attr.aria-modal]="drawerOpen() ? 'true' : null"
-          aria-label="Session navigation"
+          [attr.aria-label]="narrow() ? null : 'Session navigation'"
+          [attr.aria-labelledby]="narrow() ? 'sessions-heading' : null"
           [cdkTrapFocus]="drawerOpen()"
           (keydown.escape)="onDrawerEscape($event)"
         >
-          <div class="brand">
-            <img class="brand-mark" src="favicon.svg" alt="" width="22" height="22" />
-            <span class="brand-name grow ellipsis">Mission Control</span>
+          <div class="brand" [class.mobile-bar]="narrow()">
+            @if (narrow()) {
+              <button
+                #hideSessions
+                type="button"
+                class="icon-btn"
+                (click)="hideRail()"
+                aria-label="Back"
+                title="Back"
+              >
+                <app-icon name="arrowLeft" [size]="18" />
+              </button>
+              <h2 id="sessions-heading" class="brand-name grow">Sessions</h2>
+            } @else {
+              <img class="brand-mark" src="favicon.svg" alt="" width="22" height="22" />
+              <span class="brand-name grow ellipsis">Mission Control</span>
+            }
             <a class="icon-btn" routerLink="/settings" aria-label="Settings" title="Settings">
               <app-icon name="settings" [size]="15" />
             </a>
-            <button
-              type="button"
-              class="icon-btn"
-              #hideSessions
-              (click)="hideRail()"
-              aria-label="Hide sessions"
-              title="Hide sessions"
-            >
-              <app-icon name="panel" [size]="15" />
-            </button>
+            @if (!narrow()) {
+              <button
+                type="button"
+                class="icon-btn"
+                (click)="hideRail()"
+                aria-label="Hide sessions"
+                title="Hide sessions"
+              >
+                <app-icon name="panel" [size]="15" />
+              </button>
+            }
           </div>
           <app-rail />
           @if (!narrow()) {
@@ -82,12 +98,15 @@ import { PageTitle } from './title';
       }
       <main class="main-pane" [inert]="drawerOpen()">
         @if (narrow()) {
-          <nav class="mobile-nav" aria-label="Mission Control">
+          <nav class="mobile-bar" aria-label="Mission Control">
+            <img class="brand-mark" src="favicon.svg" alt="" width="22" height="22" />
+            <span class="brand-name grow ellipsis">Mission Control</span>
             <button
               #showSessions
               type="button"
               class="sessions-toggle"
               aria-label="Show sessions"
+              aria-haspopup="dialog"
               [attr.aria-expanded]="drawerOpen()"
               aria-controls="session-rail"
               (click)="showRail()"
@@ -154,6 +173,7 @@ import { PageTitle } from './title';
     }
     .brand-mark {
       display: block;
+      flex: none;
       border-radius: 6px;
     }
     .brand-name {
@@ -219,24 +239,30 @@ import { PageTitle } from './title';
         border-right: 0;
         z-index: 40;
       }
-      .mobile-nav {
+      .mobile-bar {
         display: flex;
         flex: none;
         align-items: center;
-        justify-content: space-between;
-        padding: 0 var(--pad-lg);
+        gap: 6px;
+        padding: 0 8px;
         border-bottom: 1px solid var(--border);
+      }
+      nav.mobile-bar {
+        padding-inline-start: var(--pad-lg);
+      }
+      #sessions-heading {
+        margin: 0;
       }
       .sessions-toggle {
         display: inline-flex;
+        flex: none;
         align-items: center;
-        gap: 8px;
+        gap: 6px;
         min-height: 44px;
         padding-inline: 8px;
         font-weight: 600;
       }
-      .mobile-nav .icon-btn,
-      .brand .icon-btn {
+      .mobile-bar .icon-btn {
         width: 44px;
         height: 44px;
       }

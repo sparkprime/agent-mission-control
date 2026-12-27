@@ -56,6 +56,7 @@ const ICONS: Record<string, string> = {
   list: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>',
   arrowUp: '<path d="M8 13V3M4 6.5 8 3l4 3.5"/>',
   arrowDown: '<path d="M8 3v10M4 9.5 8 13l4-3.5"/>',
+  arrowLeft: '<path d="M13 8H3m3.5-4L3 8l3.5 4"/>',
   image:
     '<rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.7" cy="6.5" r="1.1"/><path d="m2.8 12 3.7-3.5 2.5 2.2L11.5 8l2.3 2.2"/>',
   key: '<path d="M10.5 2a3.5 3.5 0 0 0-3.4 4.3L2 11.4V14h2.6l.8-.8v-1.4h1.4l.9-.9v-1.3h1.3l.5-.5A3.5 3.5 0 1 0 10.5 2Z"/>',
