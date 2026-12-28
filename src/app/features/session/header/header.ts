@@ -39,6 +39,13 @@
  * that creates a session (`new-session.page.ts`), so a click starts the next
  * session in this project and middle-click or ctrl-click opens that
  * creation in a new tab.
+ *
+ * **On a phone** the head is one row: the shell bar above it carries the
+ * navigation, so this row keeps the title, the state (its icon and colour;
+ * the label reads to assistive tech and tooltips), the transcript's
+ * collapse/expand tools, the actions menu and the "+". The prompt-to-prompt
+ * jumps, the context meter and the cost label stay off it — keyboard and
+ * tooltip affordances both.
  */
 import { Location, NgTemplateOutlet } from '@angular/common';
 import {
@@ -141,7 +148,7 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
             <app-icon name="check" [size]="12" />
           }
         }
-        {{ pillLabel() }}
+        <span class="pill-label">{{ pillLabel() }}</span>
       </span>
       <button type="button" class="icon-btn" aria-label="Session actions" (click)="menu($event)">
         <app-icon name="more" [size]="16" />
@@ -280,16 +287,17 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
       background: var(--bg-sunk);
       overflow: hidden;
     }
+    /* On a phone the head is one row: the shell bar above carries the
+       navigation, so this row is the session — title, state, meter, and the
+       tools that fit. Prompt-to-prompt jumps and the cost label stay off it
+       (keyboard affordances and tooltip material), and the state's icon and
+       colour carry its label visually; an inline error wraps beneath. */
     @media (width <= 600px) {
       .head {
         column-gap: 6px;
         row-gap: 0;
         flex-wrap: wrap;
-        padding: 0 var(--pad-lg) 6px;
-      }
-      .head::after {
-        content: '';
-        flex-basis: 100%;
+        padding: 0 var(--pad-sm) 4px;
       }
       .crumbs {
         flex: 1 1 0;
@@ -307,25 +315,28 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
         min-height: 40px;
       }
       input.title-edit {
+        flex: 1 1 auto;
+        width: auto;
         font-size: 16px;
       }
+      /* The meter and its cost are tooltip material, which a touch screen
+         does not show; the state's icon and colour carry the pill. */
       .chip.sub,
       .usage,
-      .cost-label,
-      .pill {
-        order: 1;
-      }
-      .header-tools {
-        order: 1;
-        margin-inline-start: auto;
-      }
-      .usage-bar {
-        width: 34px;
+      .cost-label {
+        display: none;
       }
       .pill,
-      .cost-label {
-        max-width: 100%;
-        overflow-wrap: anywhere;
+      .header-tools {
+        flex: none;
+      }
+      .pill-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
       }
       .inline-error {
         order: 2;

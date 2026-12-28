@@ -179,6 +179,10 @@ test.describe('on a phone', () => {
     await expect(drawer).toBeHidden();
     const session = new SessionPage(page);
     await expect(session.composer.textarea).toBeEditable();
+    // One row of session chrome: the head fits the phone without wrapping
+    // (the shell bar above carries the navigation).
+    const head = page.locator('app-session-header .head');
+    expect((await head.boundingBox())!.height).toBeLessThan(60);
     const controls = page.locator('app-session-header').getByRole('group', {
       name: 'Transcript controls',
     });
