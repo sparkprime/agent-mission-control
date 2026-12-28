@@ -126,7 +126,14 @@ test.describe('on a phone', () => {
     await page.goto('/');
     const nav = page.getByRole('navigation', { name: 'Mission Control' });
     const show = nav.getByRole('button', { name: 'Show sessions' });
-    await expect(nav.getByRole('link', { name: 'Mission Control' })).toBeVisible();
+    const brand = nav.getByRole('link', { name: 'Mission Control' });
+    await expect(brand).toBeVisible();
+    // The bar keeps its arrangement: the brand on the left, the buttons
+    // pushed to the right edge, not packed left behind it.
+    const brandBox = (await brand.boundingBox())!;
+    const cogBox = (await nav.getByRole('link', { name: 'Settings' }).boundingBox())!;
+    expect(brandBox.x).toBeLessThan(cogBox.x);
+    expect(cogBox.x + cogBox.width).toBeGreaterThan(300);
     // A session replaces the brand with the way home. The drawer opens the
     // rail each time: on a phone the rail is behind it.
     await show.tap();

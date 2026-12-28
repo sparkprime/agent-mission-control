@@ -105,9 +105,9 @@ import { PageTitle } from './title';
         @if (narrow()) {
           <nav class="mobile-bar" aria-label="Mission Control">
             @if (isHome()) {
-              <a class="brand-link" routerLink="/">
+              <a class="brand-link grow" routerLink="/">
                 <img class="brand-mark" src="favicon.svg" alt="" width="22" height="22" />
-                <span class="brand-name grow ellipsis">Mission Control</span>
+                <span class="brand-name ellipsis">Mission Control</span>
               </a>
             } @else {
               <a class="icon-btn" routerLink="/" aria-label="Home" title="Home">
@@ -299,6 +299,13 @@ import { PageTitle } from './title';
       }
       nav.mobile-bar {
         padding-inline-start: var(--pad-lg);
+      }
+      /* The brand's link grows to fill the bar's middle, so the text keeps
+         its slack and the buttons ride the right edge — on the home route,
+         the only one that shows the brand, the middle is a no-op anyway. */
+      nav.mobile-bar .brand-link.grow {
+        flex: 1 1 auto;
+        min-width: 0;
       }
       #sessions-heading {
         margin: 0;
