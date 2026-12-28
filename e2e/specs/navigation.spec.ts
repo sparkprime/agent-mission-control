@@ -80,17 +80,13 @@ test.describe('navigation and tabs', () => {
     await settled(page, agent);
   });
 
-  test('the open-in-new-tab actions open URLs under the deployment mount', async ({
+  test('Pages session links open in new tabs and reload without a 404', async ({
     page,
     agent,
     oracleState,
     allow,
   }) => {
     await seed(page, agent);
-    // The static server mounts the same build at the Pages path with
-    // index.html's base rewritten — the one difference of the deployment
-    // build (`--base-href`). A URL the app hands to `window.open` must
-    // carry the mount, or the new tab lands off-site.
     await page.goto('/agent-mission-control/');
     const rail = new Rail(page);
     const conn = rail.connection('fake-v2');
@@ -98,8 +94,9 @@ test.describe('navigation and tabs', () => {
     const project = conn.project('agent-mission-control');
     await project.expand();
     const row = project.sessionRow('Fix auth bug');
-    // The row is a real link; its own href carries the mount.
-    await expect(row).toHaveAttribute('href', /^\/agent-mission-control\/c\/.+\/d\/.+\/s\/.+/);
+    await expect(row).toHaveAttribute('href', /^#\/c\/.+\/d\/%2Fhome%2Fuser%2F.+\/s\/.+/);
+    const sessionUrl = await row.evaluate((link: HTMLAnchorElement) => link.href);
+    expect(new URL(sessionUrl).pathname).toBe('/agent-mission-control/');
 
     // The row menu's action.
     await row.hover();
@@ -108,7 +105,7 @@ test.describe('navigation and tabs', () => {
     await menu(page).item('Open in new tab').click();
     const rowTab = await rowPopup;
     attachOracles(rowTab, agent, oracleState);
-    await expect(rowTab).toHaveURL(/\/agent-mission-control\/c\/.+\/d\/.+\/s\/.+/);
+    await expect(rowTab).toHaveURL(sessionUrl);
     await expect(new SessionPage(rowTab).crumb('Fix auth bug')).toBeVisible();
     // Closing the tab closes its own socket to the agent.
     allow.socketClose();
@@ -123,10 +120,21 @@ test.describe('navigation and tabs', () => {
     await menu(page).item('Open in new tab').click();
     const headerTab = await headerPopup;
     attachOracles(headerTab, agent, oracleState);
-    await expect(headerTab).toHaveURL(/\/agent-mission-control\/c\/.+\/d\/.+\/s\/.+/);
+    await expect(headerTab).toHaveURL(sessionUrl);
     await expect(new SessionPage(headerTab).crumb('Fix auth bug')).toBeVisible();
     await headerTab.close();
 
+    expect((await page.reload())?.status()).toBe(200);
+    await expect(session.crumb('Fix auth bug')).toBeVisible();
+
+    // An existing path-based bookmark hits the Pages fallback once, then
+    // the app replaces its URL so subsequent loads use the directory index.
+    const legacyUrl = sessionUrl.replace('/#/', '/');
+    expect((await page.goto(legacyUrl))?.status()).toBe(404);
+    await expect(page).toHaveURL(sessionUrl);
+    await expect(session.crumb('Fix auth bug')).toBeVisible();
+    expect((await page.reload())?.status()).toBe(200);
+    await expect(session.crumb('Fix auth bug')).toBeVisible();
     await settled(page, agent);
   });
 

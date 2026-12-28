@@ -5,15 +5,12 @@
  * client routes. Responses are `no-store`, so a rebuild is never masked by a
  * cache.
  *
- * The same build is also mounted under `MOUNT` with `index.html`'s
- * `<base href>` rewritten to it — the one thing the Pages deployment build
- * does differently (`--base-href`) — so specs can drive the app in its
- * deployed shape: served under a path, every URL it hands to the browser
- * must carry that path.
+ * The same build is also mounted under `MOUNT` with the Pages deployment's
+ * base href and hash-routing marker on `index.html`.
  *
  * Under the mount the server answers the way Pages does. Pages has no SPA
- * rewrites: the deployment copies `index.html` to `404.html`, so a client
- * route loads the app under a 404 status, and the mount without its
+ * rewrites: the deployment copies `index.html` to `404.html`, so a legacy
+ * path-based route loads the app under a 404 status, and the mount without its
  * trailing slash redirects to it. Real files, and the mount's directory
  * index, answer 200, as on Pages. The root leg keeps a plain 200 fallback:
  * the deployed shape is the mounted one, never a bare root.
@@ -58,8 +55,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(301, { location: MOUNT }).end();
       return;
     }
-    // A mounted request is served the same file as the root one; only the
-    // document's base differs.
+    // A mounted request serves the same build with the Pages routing settings.
     const mounted = url.pathname.startsWith(MOUNT);
     const internal = mounted ? url.pathname.slice(MOUNT.length - 1) : url.pathname;
     const file = path.normalize(path.join(DIST, decodeURIComponent(internal)));
@@ -80,10 +76,12 @@ const server = http.createServer(async (req, res) => {
     if (mounted && path.extname(target) === '.html') {
       // The base tag in whatever exact form the build left it.
       body = Buffer.from(
-        body.toString('utf8').replace(/<base\s+href="[^"]*"\s*\/?>/, `<base href="${MOUNT}"/>`),
+        body
+          .toString('utf8')
+          .replace(/<base\s+href="[^"]*"\s*\/?>/, `<base data-hash-routing href="${MOUNT}"/>`),
       );
     }
-    // A mounted client route serves the app under the 404 status Pages
+    // A mounted legacy route serves the app under the 404 status Pages
     // gives it; the mount's directory index is a real file there, so it
     // answers 200 like any other asset.
     const status = mounted && route && internal !== '/' ? 404 : 200;

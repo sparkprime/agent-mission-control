@@ -10,11 +10,8 @@ pair: `/c/:connectionId/d/:cwd/s/:sessionId`. The working directory sits in
 the path, percent-encoded, as part of the identity, not in a query
 parameter as a hint.
 
-Two facts make the encoded segment safe. The router's serialisation encodes
-a segment's `/`s and its parser splits only on literal `/`s, so one segment
-stays one segment in both directions; and the Pages deployment serves deep
-links through its `404.html` fallback without redirecting, so the encoded
-form survives a reload or a new tab intact.
+The router's serialisation encodes a segment's `/`s and its parser splits
+only on literal `/`s, so one segment stays one segment in both directions.
 
 ## Decision
 
@@ -26,6 +23,12 @@ form survives a reload or a new tab intact.
 - One session has one URL. Links are built from `session/list` rows, which
   carry each session's own `cwd` — a subagent child nested under a project
   links with the directory _it_ runs in, not the project's.
+- GitHub Pages serves the app from its directory index. The Angular route
+  lives in the fragment (`/agent-mission-control/#/c/…`), which is not sent
+  in HTTP requests. A path-based bookmark enters through `404.html` and
+  the app replaces its history entry with the fragment URL, preserving the
+  encoded working directory. Builds without the Pages routing marker use
+  path routing.
 
 The price is inherent to the design: the working directory — a local
 filesystem path — appears in browser history, bookmarks and any link a user

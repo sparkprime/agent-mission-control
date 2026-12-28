@@ -541,11 +541,9 @@ class RailProject {
   }
 
   /**
-   * The row's own link as a full URL for `window.open`, built the way
-   * `routerLink` builds the row's `href`: the router's serialisation with the
-   * deployment base prepended (`Location.prepareExternalUrl`). The Pages
-   * build mounts the app under a base path (`--base-href`), so a hand-built
-   * path would open off-site.
+   * The row's own link for `window.open`, built the way
+   * `routerLink` builds the row's `href`: `Location.prepareExternalUrl` applies
+   * the deployment's location strategy to the serialised route.
    */
   sessionHref(session: { sessionId: string; cwd: string }): string {
     return this.location.prepareExternalUrl(

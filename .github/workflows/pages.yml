@@ -26,10 +26,13 @@ jobs:
       - run: npm ci
       - name: Production build
         run: npm run build -- --base-href "/${{ github.event.repository.name }}/"
-      # Pages has no SPA rewrites; serving index.html as 404.html makes deep
-      # links like /c/<id>/s/<id> load the app and let the router take over.
-      - name: SPA fallback
-        run: cp dist/agent-mission-control/browser/index.html dist/agent-mission-control/browser/404.html
+      # Pages serves the directory index for fragment routes. Its 404 page
+      # loads the same app so existing path-based bookmarks can be migrated.
+      - name: Enable fragment routing on Pages
+        working-directory: dist/agent-mission-control/browser
+        run: |
+          sed -i 's/<base href=/<base data-hash-routing href=/' index.html
+          cp index.html 404.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

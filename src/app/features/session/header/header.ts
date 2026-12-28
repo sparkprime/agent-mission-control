@@ -580,8 +580,7 @@ export class SessionHeader {
         label: 'Open in new tab',
         icon: 'external',
         // The route's own URL, built the way `routerLink` builds `href`
-        // (`Location.prepareExternalUrl`): the Pages build mounts the app
-        // under a base path (`--base-href`), which a hand-built path drops.
+        // (`Location.prepareExternalUrl`), with the deployment's location strategy.
         action: () => {
           const tree = this.router.createUrlTree([
             '/c',

@@ -20,7 +20,7 @@ Settings is not linked from the rail: the shell's brand row owns the Settings li
 
 The connection name and the project label name no session, so they link to the browse pane and never create anything; see `features/browse`. The project "+" starts a session in that project's directory via `/c/:id/d/:cwd/new` (`features/session`). The connection's "New session in…" opens the directory picker (`features/projects`).
 
-Session rows are real `<a href>` links, so middle-click, ctrl/cmd-click and "open in new tab" work natively. This is how "several sessions at once" is done; the rail adds no handling for it. The row menu's "Open in new tab" opens the row's own link — built through the router, as `routerLink` builds `href`, so the deployment's base path (the Pages build mounts the app under one) is part of the URL — and the session header's menu opens the same URL for the session it heads.
+Session rows are real `<a href>` links, so middle-click, ctrl/cmd-click and "open in new tab" work natively. This is how "several sessions at once" is done; the rail adds no handling for it. The row menu's "Open in new tab" opens the row's own link, built with the same location strategy as `routerLink`, and the session header's menu opens the same URL for the session it heads.
 
 The row menu's Delete removes the session on the agent (`SessionStore.deletedOnAgent` clears what the browser kept for it). When the tab is viewing that session, the view goes to the project it ran in; a delete issued from anywhere else moves no view.
 

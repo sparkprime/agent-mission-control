@@ -10,11 +10,10 @@ import { Routes } from '@angular/router';
  * session id *and* working directory, so every route below the connection
  * carries the working directory as a `d/:cwd` path segment. The segment is
  * the `cwd` percent-encoded — the router's serialisation encodes its `/`s,
- * its parser splits only on literal `/`s, and Pages' 404 fallback serves a
- * deep link without redirecting, so the encoded form survives in-app
- * navigation, reloads and new tabs. The path puts a local directory into
- * browser history and any link the user copies; that is what addressing a
- * session costs. See `docs/decisions/session-url-identity.md`.
+ * and its parser splits only on literal `/`s. On Pages the router path
+ * lives in the URL fragment, so reloads and new tabs fetch the site index.
+ * The route puts a local directory into browser history and any link the
+ * user copies. See `docs/decisions/session-url-identity.md`.
  *
  * - `/c/:connectionId` and `/c/:connectionId/d/:cwd` are the browse pane:
  *   navigating to a name that is not a session never creates one.

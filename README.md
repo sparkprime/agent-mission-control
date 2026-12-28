@@ -33,6 +33,7 @@ Mission Control talks to agents over the [Agent Client Protocol](https://agentcl
 - **No project concept of our own.** ACP has none. A project is a distinct working directory on a connection, derived from the sessions the agent lists.
 - **Plain Angular.** Standalone components, signals, zoneless, almost no RxJS. Streaming updates touch one signal, so a token re-renders one component, not the transcript.
 - **Frontend only.** This is a static single-page app. Getting an ACP endpoint onto a `ws://` or `wss://` URL is the agent side's job.
+- **GitHub Pages uses fragment routes.** A session link fetches the site's directory index and opens its route in the browser (`docs/decisions/session-url-identity.md`).
 
 ## Running it
 

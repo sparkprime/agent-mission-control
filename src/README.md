@@ -6,7 +6,9 @@ Everything outside `app/`: what the browser loads first, and the styles every co
 
 `index.html` holds only `<app-root>`. `main.ts` bootstraps the root component with the app providers. Static assets (icons) come from `public/`, not from here.
 
-`index.html` carries `<base href="/">`, which the Pages deployment overrides with `--base-href`. That base is part of every URL the app hands to the browser itself: an open-in-new-tab action goes through the router's `Location`, which prepends whatever base the deployment set. It also carries the Content Security Policy as a `<meta>` tag. The reasoning for each non-obvious directive is in the comment above the tag, next to the policy it explains. Because the policy forbids inline scripts, the build must not emit any: the production configuration in `angular.json` turns off Angular's critical-CSS inlining for that reason.
+`index.html` carries `<base href="/">`, which the Pages deployment overrides with `--base-href`. The deployment marks the base tag with `data-hash-routing` so `main.ts` selects fragment routing and converts path-based bookmarks before bootstrapping Angular. See [the session URL decision](../docs/decisions/session-url-identity.md).
+
+`index.html` also carries the Content Security Policy as a `<meta>` tag. The reasoning for each non-obvious directive is in the comment above the tag, next to the policy it explains. Because the policy forbids inline scripts, the build must not emit any: the production configuration in `angular.json` turns off Angular's critical-CSS inlining for that reason.
 
 ## Global styles
 
