@@ -67,6 +67,7 @@ const ICONS: Record<string, string> = {
   expandAll: '<path d="M4.5 5.5 8 2.5l3.5 3M4.5 10.5 8 13.5l3.5-3M2.5 8h11"/>',
   layers: '<path d="M8 2 2 5l6 3 6-3-6-3ZM2 8.5l6 3 6-3M2 11.5l6 3 6-3"/>',
   bot: '<rect x="3" y="6" width="10" height="7.5" rx="2"/><path d="M1.5 9v2M14.5 9v2M8 6V3.2M5.5 3.2h5M5.8 9.7h.01M10.2 9.7h.01"/>',
+  fork: '<circle cx="4.5" cy="3.5" r="1.75"/><circle cx="4.5" cy="12.5" r="1.75"/><circle cx="11.5" cy="3.5" r="1.75"/><path d="M4.5 5.25v5.5M11.5 5.25c0 2.75-7 2.25-7 5.5"/>',
 };
 
 /** Any string is accepted; an unknown name renders the `info` icon. */

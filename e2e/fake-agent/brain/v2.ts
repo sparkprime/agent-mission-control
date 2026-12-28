@@ -1,5 +1,6 @@
 import { toBase64 } from './agent';
 import { FakeAgentWithSubagents } from './delegation';
+import type { MockSession } from './agent';
 import type { PeerAttachment } from './peers';
 import { RpcError } from '../../../src/app/core/acp/transport/wire';
 
@@ -10,6 +11,61 @@ import { RpcError } from '../../../src/app/core/acp/transport/wire';
  */
 export class FakeAgentV2 extends FakeAgentWithSubagents {
   private terminalSeq = 0;
+  /**
+   * The last anchorable entity each session's updates named, keyed by
+   * session id — a cursor is a position in one session, so the anchor is
+   * per session, and two concurrent turns on different sessions cannot
+   * contaminate each other's cursors. Live turns flow through `update`,
+   * which records here; the end-of-turn cursor is cut from it.
+   */
+  private readonly lastAnchors = new Map<string, { type: string; id: string }>();
+
+  /** Records the anchorable entity an update names, if it names one. */
+  private anchorOf(update: Record<string, unknown>): { type: string; id: string } | null {
+    const kind = update.sessionUpdate;
+    if (kind === 'user_message' || kind === 'agent_message' || kind === 'agent_thought') {
+      return typeof update.messageId === 'string' ? { type: kind, id: update.messageId } : null;
+    }
+    if (kind === 'tool_call_update' && typeof update.toolCallId === 'string') {
+      return { type: 'tool_call', id: update.toolCallId };
+    }
+    if (kind === 'compaction_update' && typeof update.compactionId === 'string') {
+      return { type: 'compaction', id: update.compactionId };
+    }
+    return null;
+  }
+
+  /**
+   * The cursor announcement for a position: a fork can act there, with the
+   * stable id `cur_<position>_<entity id>`, so live and replayed
+   * announcements of the same position upsert one cursor.
+   */
+  private cursorUpdate(
+    anchor: { type: string; id: string },
+    position: 'before' | 'after',
+  ): Record<string, unknown> {
+    const field = anchor.type === 'tool_call' ? 'toolCallId' : 'messageId';
+    return {
+      sessionUpdate: 'cursor_update',
+      cursorId: `cur_${position}_${anchor.id}`,
+      capabilities: { fork: {} },
+      anchor: { type: anchor.type, [field]: anchor.id, position },
+    };
+  }
+
+  /**
+   * The last anchorable entity a session's history names, for the
+   * end-of-replay cursor. A history message may live in several chunks, so
+   * this walks from the end.
+   */
+  private lastHistoryAnchor(session: MockSession): { type: string; id: string } | null {
+    for (let i = session.history.length - 1; i >= 0; i--) {
+      const u = (session.history[i].params as { update?: Record<string, unknown> })?.update;
+      const anchor = u ? this.anchorOf(u) : null;
+      if (anchor) return anchor;
+    }
+    return null;
+  }
 
   protected async initialize(params: unknown): Promise<unknown> {
     void params;
@@ -31,6 +87,7 @@ export class FakeAgentV2 extends FakeAgentWithSubagents {
       delete: {},
       additionalDirectories: {},
     };
+    if (this.canFork()) sessionCaps.fork = {};
     if (this.canSetTitle()) sessionCaps.title = {};
     return {
       // Answers protocol version 2 to any `initialize`: a v2 agent cannot
@@ -114,6 +171,43 @@ export class FakeAgentV2 extends FakeAgentWithSubagents {
       this.replayChildHistory(session.sessionId, attachment);
       // The marker belongs to this replay: recorded into history it would
       // end every later replay early, at the stale marker.
+      // The end-of-replay cursor, anchored after the last replayed entity,
+      // announced before the marker as the fork RFD asks agents to do: a
+      // fork there copies the whole history. Ids are stable per position, so
+      // a replay of a session whose turn already ended re-announces the same
+      // cursor rather than piling up new ones.
+      const end = this.lastHistoryAnchor(session);
+      if (end) {
+        const field = end.type === 'tool_call' ? 'toolCallId' : 'messageId';
+        const cursorId = `cur_after_${end.id}`;
+        const notification = {
+          method: 'session/update',
+          params: {
+            sessionId: session.sessionId,
+            update: {
+              sessionUpdate: 'cursor_update',
+              cursorId,
+              capabilities: { fork: {} },
+              anchor: { type: end.type, [field]: end.id, position: 'after' },
+            },
+          },
+        };
+        // Recorded as well as announced, so a later `session/fork` can
+        // resolve the cursor the replay promised — a real agent persists its
+        // cursors. Deduplicated: the id is stable per position, so a re-open
+        // re-announces rather than piles up entries.
+        if (
+          !session.history.some(
+            (e) =>
+              (e.params as { update?: { sessionUpdate?: string; cursorId?: string } })?.update
+                ?.sessionUpdate === 'cursor_update' &&
+              (e.params as { update?: { cursorId?: string } })?.update?.cursorId === cursorId,
+          )
+        ) {
+          session.history.push(notification);
+        }
+        attachment.peer.notify('session/update', notification.params);
+      }
       attachment.peer.notify('session/update', {
         sessionId: session.sessionId,
         update: { sessionUpdate: 'replay_complete' },
@@ -160,7 +254,28 @@ export class FakeAgentV2 extends FakeAgentWithSubagents {
     return {};
   }
 
+  protected override forkResult(session: MockSession): unknown {
+    return {
+      sessionId: session.sessionId,
+      configOptions: this.configOptions(session),
+      availableCommands: this.commands().map((c) => ({ type: 'command', ...c })),
+    };
+  }
+
   protected update(sessionId: string, update: Record<string, unknown>): void {
+    // The end-of-turn cursor is announced before the idle report, as the
+    // fork RFD asks: a fork there copies the whole turn. Live turns all
+    // flow through here, so the anchor is the session's own last entity.
+    if (update.sessionUpdate === 'state_update' && update.state === 'idle') {
+      const anchor = this.lastAnchors.get(sessionId);
+      if (anchor)
+        this.recordNotification(sessionId, {
+          method: 'session/update',
+          params: { sessionId, update: this.cursorUpdate(anchor, 'after') },
+        });
+    }
+    const anchor = this.anchorOf(update);
+    if (anchor) this.lastAnchors.set(sessionId, anchor);
     this.recordNotification(sessionId, { method: 'session/update', params: { sessionId, update } });
   }
 
@@ -197,11 +312,15 @@ export class FakeAgentV2 extends FakeAgentWithSubagents {
     opts: { live: boolean },
   ): void {
     void opts;
+    const messageId = this.nextMessageId('user');
     push({
       sessionUpdate: 'user_message',
-      messageId: this.nextMessageId('user'),
+      messageId,
       content: [{ type: 'text', text }],
     });
+    // The position before a prompt is the edit position; codex-acp, among
+    // real adapters, announces a fork cursor there.
+    push(this.cursorUpdate({ type: 'user_message', id: messageId }, 'before'));
   }
 
   protected emitThought(
@@ -346,7 +465,11 @@ export class FakeAgentV2 extends FakeAgentWithSubagents {
       push({ sessionUpdate: 'terminal_output_chunk', terminalId, data: toBase64(chunk) });
     }
     push({ sessionUpdate: 'terminal_update', terminalId, exitStatus: { exitCode: 0 } });
-    push({ sessionUpdate: 'tool_call_update', toolCallId: 'call_run', status: 'completed' });
+    push({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call_run',
+      status: 'completed',
+    });
   }
 
   /**

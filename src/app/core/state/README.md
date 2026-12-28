@@ -7,7 +7,7 @@ Everything the UI knows about connections and sessions. It sits on the protocol 
 ```
 ConnectionService  (connection.service.ts) one ConnectionRuntime per configured connection; writes persisted connections and rail state
 ConnectionRuntime  (connection-runtime.ts) one connection: socket, status, capabilities, session list, subagent associations
-SessionStore       the one session this tab shows, and every action on it
+SessionStore       the one session this tab shows, and every action on it: prompt, cancel, config, rename, fork, permission answers
 SessionModel       that session's transcript and state, as signals; fed by the reducers
 drafts             the unsent composer content per session: text in the shared document, images in the tab's memory
 project-index      derives projects from a session list

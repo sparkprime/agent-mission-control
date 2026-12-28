@@ -173,7 +173,7 @@ function normalizeV1Capabilities(response: W): AgentCapabilities {
       resume: session?.resume != null,
       close: session?.close != null,
       delete: session?.delete != null,
-      fork: false,
+      fork: session?.fork != null,
       title: session?.title != null,
       additionalDirectories: session?.additionalDirectories != null,
     },
@@ -737,6 +737,24 @@ export class V1Adapter extends BaseAdapter {
         }
       },
       cancel: (sessionId) => peer.notify('session/cancel', { sessionId }),
+      // v1 knows no cursors (the client does not opt in), so `cursorId` is
+      // only what a caller might hold from elsewhere; the v1 adapter never
+      // produces one.
+      fork: async (opts) => {
+        const res = asObject(
+          await short('session/fork', {
+            sessionId: opts.sessionId,
+            cursorId: opts.cursorId ?? null,
+            cwd: opts.cwd,
+            mcpServers: [],
+          }),
+        );
+        const sessionId = asString(res?.sessionId) ?? '';
+        this.applyModesState(sessionId, modesFrom(res));
+        const s = this.state(sessionId);
+        s.configOptions = normalizeV1ConfigOptions(res?.configOptions);
+        return { sessionId, configOptions: this.configOptionsFor(s), commands: [] };
+      },
       setConfigOption: async (sessionId, configId, value) => {
         const s = this.state(sessionId);
         const option = this.configOptionsFor(s).find((o) => o.configId === configId);

@@ -446,6 +446,66 @@ export interface SubagentAssociation {
 }
 
 // ---------------------------------------------------------------------------
+// Session cursors
+//
+// An unstable v2 feature (the session-cursors RFD): the agent names positions
+// a method can act at, such as forking. The v1 adapter does not opt in, so v1
+// agents — which must not announce cursors without the opt-in — never produce
+// these; only the v2 adapter translates `cursor_update`.
+// ---------------------------------------------------------------------------
+
+/**
+ * Where a cursor sits: on one side of an entity the client holds. `id` is the
+ * anchored entity's protocol id — a `messageId`, `toolCallId` or
+ * `compactionId`, per `type`.
+ */
+export interface CursorAnchor {
+  type:
+    | 'user_message'
+    | 'agent_message'
+    | 'agent_thought'
+    | 'session_message'
+    | 'tool_call'
+    | 'compaction'
+    | string;
+  position: 'before' | 'after' | string;
+  id: string;
+}
+
+/**
+ * Which methods accept a cursor. Each capability is a presence flag, as on
+ * tool calls; the RFD says clients ignore capabilities they don't recognize,
+ * so only `fork` is modelled.
+ */
+interface CursorCapabilities {
+  fork: boolean;
+}
+
+/**
+ * One cursor: a position in the session where a method can act. Announced by
+ * the agent, upserted by `cursorId`, and never moved — a later position is a
+ * new cursor.
+ */
+export interface SessionCursor {
+  id: string;
+  /**
+   * The first anchor received; null until one arrives. A cursor with no
+   * anchor, or one anchored to an entity this client does not hold, cannot
+   * be placed and no action is offered for it.
+   */
+  anchor: CursorAnchor | null;
+  capabilities: CursorCapabilities;
+}
+
+/** One `cursor_update` patch, with the same semantics as every other patch. */
+export interface CursorPatch {
+  /** Present only when the wire carried `capabilities`: an object replaces, `null` clears. */
+  capabilities?: CursorCapabilities | null;
+  /** Present only when the wire carried a readable anchor; the first one received wins. */
+  anchor?: CursorAnchor | null;
+}
+
+// ---------------------------------------------------------------------------
 // Session events
 // ---------------------------------------------------------------------------
 
@@ -464,6 +524,8 @@ export interface SubagentAssociation {
  *   events before it are history, events after it are live.
  * - `sessionMessage` and `unknown` carry the raw update and are shown
  *   generically. `unknown` is anything the adapter did not recognise.
+ * - `cursor` is an upsert of one session cursor (see the cursors section):
+ *   position metadata the model keeps, not a timeline entity.
  *
  * Requests from the agent (permission, elicitation) are not events: see
  * {@link PendingRequest}.
@@ -492,6 +554,7 @@ export type SessionEvent =
   | { t: 'compactionSummary'; id: string; content: ContentBlock }
   | { t: 'subagent'; parentSessionId: string; patch: SubagentPatch }
   | { t: 'sessionMessage'; raw: unknown }
+  | { t: 'cursor'; id: string; patch: CursorPatch }
   | { t: 'replayComplete' }
   | { t: 'unknown'; raw: unknown };
 

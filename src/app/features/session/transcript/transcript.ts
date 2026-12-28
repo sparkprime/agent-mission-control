@@ -63,11 +63,14 @@ import type {
   AnswerEntity,
   Entity,
   MessageEntity,
+  SessionCursor,
   ToolCallEntity,
 } from '../../../core/acp/model/types';
 import type { SessionModel } from '../../../core/state/session.model';
 import { Icon } from '../../../ui/icon';
 import { PersistenceStore } from '../../../core/persistence/local-storage';
+import { SessionStore } from '../../../core/state/session.store';
+import { anchorEntityKey } from '../../../core/state/reducers/cursor';
 import { MessageEntityView } from './entities/message';
 import { ThoughtEntityView } from './entities/thought';
 import { ExpandBroadcast, ToolCallView } from './entities/tool-call';
@@ -80,6 +83,7 @@ import {
 } from './entities/misc';
 import { ElicitationForm, PermissionCard } from './entities/requests';
 import { AnswerEntityView } from './entities/answer';
+import { ForkActions } from './entities/fork-actions';
 
 /** Where a prompt lands when navigating to it: just below the top edge (px). */
 const PROMPT_ALIGN = 12; // keep in step with `.entity.prompt { scroll-margin-top }`
@@ -133,6 +137,7 @@ type Segment =
     PermissionCard,
     ElicitationForm,
     AnswerEntityView,
+    ForkActions,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -144,8 +149,16 @@ type Segment =
               <div
                 class="entity"
                 [class.prompt]="segment.role === 'user'"
+                [class.forkable]="canFork() && !!spot(segment.key)"
                 [attr.data-key]="segment.key"
               >
+                @if (canFork() && spot(segment.key); as spot) {
+                  <app-fork-actions
+                    [after]="spot.after ?? null"
+                    [before]="segment.role === 'user' ? (spot.before ?? null) : null"
+                    [message]="segment.role === 'user' ? segment.entity : null"
+                  />
+                }
                 <app-message-entity
                   [entity]="segment.entity"
                   [showDeliveryStatus]="
@@ -155,12 +168,26 @@ type Segment =
               </div>
             }
             @case ('thought') {
-              <div class="entity" [attr.data-key]="segment.key">
+              <div
+                class="entity"
+                [class.forkable]="canFork() && !!spot(segment.key)"
+                [attr.data-key]="segment.key"
+              >
+                @if (canFork() && spot(segment.key); as spot) {
+                  <app-fork-actions [after]="spot.after ?? null" />
+                }
                 <app-thought-entity [entity]="segment.entity" [sessionId]="model().sessionId" />
               </div>
             }
             @case ('tool') {
-              <div class="entity tools" [attr.data-key]="segment.key">
+              <div
+                class="entity tools"
+                [class.forkable]="canFork() && !!spot(segment.key)"
+                [attr.data-key]="segment.key"
+              >
+                @if (canFork() && spot(segment.key); as spot) {
+                  <app-fork-actions [after]="spot.after ?? null" />
+                }
                 <app-tool-call [entity]="segment.entity" [sessionId]="model().sessionId" />
               </div>
             }
@@ -175,7 +202,14 @@ type Segment =
               </div>
             }
             @case ('compaction') {
-              <div class="entity" [attr.data-key]="segment.key">
+              <div
+                class="entity"
+                [class.forkable]="canFork() && !!spot(segment.key)"
+                [attr.data-key]="segment.key"
+              >
+                @if (canFork() && spot(segment.key); as spot) {
+                  <app-fork-actions [after]="spot.after ?? null" />
+                }
                 <app-compaction-entity [entity]="segment.entity" />
               </div>
             }
@@ -357,6 +391,32 @@ type Segment =
     .entity.tools:has(+ .entity.tools) {
       padding-bottom: 0;
     }
+    /* A row a fork cursor names (.forkable) carries hover actions at its
+       top-right corner. Opacity, not visibility, hides them, so the keyboard
+       can reach what the pointer reveals. content-visibility:auto already
+       makes every row its own stacking context, so the z-index that lifts
+       the actions above the floating transcript tools belongs to the row
+       itself, and only while the actions are usable. */
+    .entity.forkable {
+      position: relative;
+    }
+    .entity.forkable:hover,
+    .entity.forkable:focus-within {
+      z-index: 3;
+    }
+    .entity app-fork-actions {
+      position: absolute;
+      top: 0;
+      right: 0;
+      opacity: 0;
+      transition: opacity 120ms;
+      pointer-events: none;
+    }
+    .entity.forkable:hover app-fork-actions,
+    .entity app-fork-actions:focus-within {
+      opacity: 1;
+      pointer-events: auto;
+    }
     /* The user's own words are the reliable landmarks — their messages, and
        the questions they answered: space them out, and let prompt navigation
        land just below the top edge. */
@@ -533,6 +593,44 @@ export class Transcript implements OnDestroy {
     return placed;
   });
 
+  private readonly sessionStore = inject(SessionStore);
+
+  /**
+   * Whether the open session's agent can fork at all, and this session is no
+   * subagent child (a child's history belongs to its parent). The header's
+   * menu item reads the capability alone; the row actions need a cursor too.
+   */
+  readonly canFork = computed(() => {
+    const open = this.sessionStore.current();
+    const caps = open?.connection.capabilities();
+    return !!caps?.session.fork && !open?.connection.subagents.associations().has(open.sessionId);
+  });
+
+  /**
+   * The fork cursors that can be placed, by the entity key they sit at, so a
+   * row offers its action without scanning the map per entity. A cursor with
+   * no anchor, or one this client cannot place, offers nothing — the RFD
+   * forbids guessing a position.
+   */
+  readonly forkSpots = computed(() => {
+    const spots = new Map<string, { after?: SessionCursor; before?: SessionCursor }>();
+    if (!this.canFork()) return spots;
+    for (const cursor of this.model().cursors().values()) {
+      if (!cursor.capabilities.fork || !cursor.anchor) continue;
+      const key = anchorEntityKey(cursor.anchor);
+      if (!key) continue;
+      const spot = spots.get(key) ?? {};
+      if (cursor.anchor.position === 'after' && !spot.after) spot.after = cursor;
+      if (cursor.anchor.position === 'before' && !spot.before) spot.before = cursor;
+      spots.set(key, spot);
+    }
+    return spots;
+  });
+
+  /** The fork cursors at one entity, or null when none names it. */
+  spot(key: string): { after?: SessionCursor; before?: SessionCursor } | null {
+    return this.forkSpots().get(key) ?? null;
+  }
   constructor() {
     effect(() => {
       const count = this.model().entityCount();

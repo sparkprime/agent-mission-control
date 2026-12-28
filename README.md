@@ -29,6 +29,7 @@ Mission Control talks to agents over the [Agent Client Protocol](https://agentcl
 - **An expanded project previews its ten most recent sessions.** Hundreds of sessions per project made the tree unscannable beside its siblings; the full view is one click in, one collapse out, and never persists (`docs/decisions/rail-project-preview.md`).
 - **`session/list` is the one hard requirement.** Projects are derived from listed sessions, so an agent that cannot list them is refused at connection time. Every other method is optional.
 - **A session is created only by an explicit New session action,** never as a side effect of navigating. Clicking a connection or a project opens a browse pane instead.
+- **Forking acts at cursors, which are kept, not shown.** A v2 agent names positions its methods can act on (`cursor_update`, an unstable RFD); the model stores them and the transcript offers fork actions on the entities they anchor, with a cursorless Fork session in the menu for agents without them (`docs/decisions/fork-at-cursors.md`).
 - **No project concept of our own.** ACP has none. A project is a distinct working directory on a connection, derived from the sessions the agent lists.
 - **Plain Angular.** Standalone components, signals, zoneless, almost no RxJS. Streaming updates touch one signal, so a token re-renders one component, not the transcript.
 - **Frontend only.** This is a static single-page app. Getting an ACP endpoint onto a `ws://` or `wss://` URL is the agent side's job.

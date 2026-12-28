@@ -44,6 +44,7 @@ export class FakeAgentV1 extends FakeAgentWithSubagents {
         resume: {},
         additionalDirectories: {},
       };
+      if (this.canFork()) (caps.sessionCapabilities as Record<string, unknown>).fork = {};
       if (this.canSetTitle()) (caps.sessionCapabilities as Record<string, unknown>).title = {};
     } else {
       caps.sessionCapabilities = { list: {} };
@@ -83,6 +84,15 @@ export class FakeAgentV1 extends FakeAgentWithSubagents {
   protected async newSession(params: unknown, attachment: PeerAttachment): Promise<unknown> {
     const { sessionId, session } = await this.commonNewSession(params, attachment);
     return { sessionId, modes: this.modes(session), configOptions: this.configOptions(session) };
+  }
+
+  /** v1 knows no cursors (the client never opts in), so a fork carries none. */
+  protected override forkResult(session: MockSession): unknown {
+    return {
+      sessionId: session.sessionId,
+      modes: this.modes(session),
+      configOptions: this.configOptions(session),
+    };
   }
 
   protected async loadSession(params: unknown, attachment: PeerAttachment): Promise<unknown> {

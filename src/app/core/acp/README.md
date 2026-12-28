@@ -21,5 +21,5 @@ ACP is the only protocol the app speaks, and there is no protocol-neutral layer 
 ## What agents are like
 
 - **Harnesses vary.** Agents wrapped around Claude Code or Codex are third-party adapters and may lack listing, resume or config options, or send sparse tool metadata. This is why nothing outside this directory is written for a particular agent, and why unknown or thin data has a generic rendering. Where an adapter does work around a specific agent, it says so at the point of the workaround (`protocol/subagents.ts` for opencode's child sessions, for one).
-- **v2 is a draft.** Its wire format may change; `protocol/v2.ts` is the only place that follows it. v1 is what most agents speak today, and `protocol/v1.ts` carries the work of making it look like v2, including what v1 cannot tell a client.
+- **v2 is a draft.** Its wire format may change; `protocol/v2.ts` is the only place that follows it. The unstable parts this app tracks are cursors and `session/fork` (both RFDs), kept behind the `session.fork` capability and the cursor's own. v1 is what most agents speak today, and `protocol/v1.ts` carries the work of making it look like v2, including what v1 cannot tell a client.
 - **The agent may outlive the socket, or not.** Whether a turn survives a closed tab depends on how the server wraps the agent process. Nothing here assumes either.

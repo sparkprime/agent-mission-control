@@ -6,4 +6,5 @@ The timeline is the model's ordered list of entity keys (`type:id`). An entity k
 
 - Each entity renders inside a `.entity` wrapper carrying its `data-key`. The key is how scroll position survives a replay, and the wrapper is where `content-visibility: auto` skips off-screen work (`docs/decisions/transcript-not-virtualized.md`). Entity components know nothing about scrolling.
 - Expanded or collapsed state starts from a preference where there is one (`collapseThinking`, `collapseToolCalls`) and, for thoughts and tool calls, from what this tab last chose (`tab-store.ts`). Nothing crosses to the shared document or another tab.
+- An entity a fork cursor names carries hover actions (`entities/fork-actions.ts`): fork from just after it, and — on the user's own message — edit it by forking just before it. The cursor itself renders nothing; it is position metadata the model keeps.
 - Nothing is dropped for being unrecognised. Unknown entity kinds, content blocks, tool kinds and statuses are shown generically.

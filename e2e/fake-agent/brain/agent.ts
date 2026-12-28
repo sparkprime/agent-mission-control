@@ -34,6 +34,8 @@ export interface CapabilityPatch {
   configOptions?: boolean;
   /** `false`: no `session/set_title`; the title cannot be set. */
   setTitle?: boolean;
+  /** `false`: `session/fork` is not advertised (cursors stay, on v2). */
+  fork?: boolean;
 }
 
 export interface FakeAgentOptions {
@@ -131,6 +133,11 @@ export abstract class FakeAgent {
     return this.capPatch.setTitle !== false;
   }
 
+  /** `false` (capability patch): no `session/fork` in the capabilities. */
+  protected canFork(): boolean {
+    return this.capPatch.fork !== false;
+  }
+
   // -- attach ----------------------------------------------------------------
 
   attach(transport: Transport): PeerAttachment {
@@ -155,6 +162,7 @@ export abstract class FakeAgent {
     register<unknown>('session/set_config_option', (p) => this.setConfigOption(p));
     register<unknown>('session/set_title', (p) => this.setTitle(p));
     register<unknown>('session/delete', (p) => this.deleteSession(p));
+    register<unknown>('session/fork', (p, a) => this.forkSession(p, a));
     peer.onRequest('session/close', (p) => {
       // A spec-conformant agent refuses to close an announced child; an
       // envelope child is a normal session to its agent.
@@ -227,6 +235,91 @@ export abstract class FakeAgent {
   /** One FIFO queue per session: a prompt waits for the turn in front of it. */
   private readonly promptQueue = new Map<string, Promise<unknown>>();
 
+  // -- session fork -------------------------------------------------------------
+
+  /**
+   * `session/fork`: copies the source's history into a new session. A
+   * `cursorId` names the cut — this agent's cursors are
+   * `cur_<position>_<entity id>`, so the cut is found by scanning the
+   * recorded `cursor_update`s for the id and slicing the history at the
+   * anchored entity (`before` excludes it, `after` includes it). Without a
+   * cursor the whole history is copied, the way an agent that forks at the
+   * latest position does. The source session and its cursors are untouched;
+   * the copy's own cursors are the `cursor_update`s its history replays.
+   */
+  protected async forkSession(params: unknown, attachment: PeerAttachment): Promise<unknown> {
+    void attachment;
+    const source = this.getSession(params);
+    if (!source) throw new RpcError(-32002, 'Session not found');
+    if (source.childParent && !source.childParent.envelope) {
+      // The parent owns a child's history; real adapters refuse too.
+      throw new RpcError(-32602, 'Not permitted for a subagent session');
+    }
+    const cursorId = (params as { cursorId?: string | null })?.cursorId ?? null;
+    let history = [...source.history];
+    if (cursorId) {
+      const cut = this.cursorCut(source, cursorId);
+      if (cut === -1) throw new RpcError(-32602, `Invalid cursorId: ${cursorId}`);
+      history = history.slice(0, cut);
+    }
+    const sessionId = this.nextSessionId();
+    const forked = this.freshSession(sessionId, (params as { cwd?: string })?.cwd ?? source.cwd);
+    // The copy's history is its own: a real agent re-stamps each replayed
+    // notification with the new session's id, so the client's per-session
+    // routing sees them. The update payloads are shared, not copied — the
+    // brain never mutates a recorded update.
+    forked.history = history.map((e) => ({
+      method: e.method,
+      params: { ...(e.params as Record<string, unknown>), sessionId },
+    }));
+    forked.config = { ...source.config };
+    this.sessions.set(sessionId, forked);
+    return this.forkResult(forked);
+  }
+
+  /** The fork response's version-specific extras, as on `session/new`. */
+  protected abstract forkResult(session: MockSession): unknown;
+
+  /**
+   * Where a fork at `cursorId` cuts the history: the index of the anchored
+   * entity's first notification (`before` excludes the entity), or one past
+   * its last (`after` includes it — a live message arrives as several
+   * chunks). -1 when no recorded cursor has the id, or its entity is not in
+   * the history.
+   */
+  private cursorCut(session: MockSession, cursorId: string): number {
+    // The cursor's anchor is nested in the update, as the wire shape has it.
+    const anchor = (session.history
+      .map((e) => (e.params as { update?: Record<string, unknown> })?.update)
+      .find((u) => u?.sessionUpdate === 'cursor_update' && u?.cursorId === cursorId)?.anchor ??
+      null) as {
+      type?: string;
+      position?: string;
+      messageId?: string;
+      toolCallId?: string;
+      compactionId?: string;
+    } | null;
+    if (!anchor?.type) return -1;
+    const field =
+      anchor.type === 'tool_call'
+        ? 'toolCallId'
+        : anchor.type === 'compaction'
+          ? 'compactionId'
+          : 'messageId';
+    const id = anchor[field];
+    if (typeof id !== 'string') return -1;
+    let first = -1;
+    let last = -1;
+    session.history.forEach((e, i) => {
+      const u = (e.params as { update?: Record<string, unknown> })?.update;
+      if (u?.sessionUpdate !== 'cursor_update' && u?.[field] === id) {
+        if (first === -1) first = i;
+        last = i;
+      }
+    });
+    if (first === -1) return -1;
+    return anchor.position === 'before' ? first : last + 1;
+  }
   // -- test control -----------------------------------------------------------
 
   /** Control: does this agent know the session? */

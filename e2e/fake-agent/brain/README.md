@@ -25,6 +25,7 @@ The protocol behaviour of the fake agent: what an ACP agent says and does, with 
 | Tool calls        | `tool_call` then updates; diffs as old and new text        | `tool_call_update` throughout; diffs as git patches        |
 | Terminal output   | plain text in the tool call                                | `terminal_update` and base64 `terminal_output_chunk`       |
 | Modes             | `modes` and `session/set_mode`                             | a `mode` config option                                     |
+| Session cursors   | none — the client never opts in                            | `cursor_update` before each prompt and at each turn's end  |
 | Authentication    | none advertised                                            | `authMethods`: an agent method and a terminal one          |
 | Slash commands    | none                                                       | `availableCommands` on open                                |
 
@@ -35,4 +36,5 @@ Most of the brain follows the protocol. The places where it deliberately imitate
 - **Streaming boundaries.** Live chunks split mid word, mid code span, mid emphasis and mid table row, like a token stream; replay history consolidates them. A client that renders chunks as separate documents shows it.
 - **Titles.** Opening a session restores its title; `session/set_title` normalises what it stores and returns the stored form.
 - **Config values are per session.** A value set through `session/set_config_option` (or, on v1, `session/set_mode`) reflects back to that session only. A new session reports the scripted defaults, the way a real agent starts a new session at its configured model rather than at the previous session's pick — which is what makes the client's remembered-model default observable on the wire.
+- **Fork and cursors.** Both versions answer `session/fork`: a copy of the source's history, cut at the cursor's anchored entity when a `cursorId` is given, whole otherwise. The v2 brain announces fork cursors the way codex-acp does — one before each user message (the edit position) and one after the turn's last entity, before the idle report and at the end of a replay. Cursor ids are stable per position, so a replay re-announces the same cursor instead of piling up ids.
 - **Subagents.** `delegate` turns imitate opencode's child sessions, `subagent` turns a spec-conformant announcing agent. See `runDelegation`.

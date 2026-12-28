@@ -28,6 +28,7 @@ import type {
   MessageEntity,
   PendingRequest,
   Plan,
+  SessionCursor,
   SessionEvent,
   SessionInfo,
   SubagentEntity,
@@ -39,6 +40,7 @@ import { keyForEvent } from './reducers/timeline';
 import { reduceMessage } from './reducers/message';
 import { reduceTool } from './reducers/tool';
 import { reduceCompaction, reduceTerminal } from './reducers/misc';
+import { reduceCursor } from './reducers/cursor';
 import {
   initialSessionState,
   reduceSessionState,
@@ -57,6 +59,12 @@ export class SessionModel {
   readonly state = signal<SessionState>(initialSessionState());
   /** Plan ids in arrival order. Plans are not timeline entities; read each with `plan(id)`. */
   readonly planIds = signal<readonly string[]>([]);
+  /**
+   * The session's cursors, keyed by id. Not timeline entities either: a
+   * cursor names a position at an entity, so the view reads this map to
+   * offer actions on the entities anchors place them at.
+   */
+  readonly cursors = signal<ReadonlyMap<string, SessionCursor>>(new Map());
   /** Permission and elicitation requests awaiting the user. Held only here: a reopen drops them. */
   readonly pending = signal<readonly PendingRequest[]>([]);
   /**
@@ -79,6 +87,7 @@ export class SessionModel {
   private replayTimeline: string[] = [];
   private readonly replayTimelineKeys = new Set<string>();
   private replayPlans: Map<string, Plan> | null = new Map();
+  private replayCursors: Map<string, SessionCursor> | null = new Map();
   private replayState: SessionState | null = initialSessionState();
 
   /** The cached usage report this model started from, if any. */
@@ -138,12 +147,16 @@ export class SessionModel {
       }
       this.planIds.set([...this.replayPlans.keys()]);
     }
+    if (this.replayCursors) {
+      this.cursors.set(this.replayCursors);
+    }
     if (this.replayState) {
       this.state.set(this.replayState);
     }
     this.replayEntities = null;
     this.replayTimeline = [];
     this.replayPlans = null;
+    this.replayCursors = null;
     this.replayState = null;
     this.phase.set('ready');
   }
@@ -154,6 +167,7 @@ export class SessionModel {
     this.replayTimeline = [];
     this.replayTimelineKeys.clear();
     this.replayPlans = new Map();
+    this.replayCursors = new Map();
     this.replayState = this.initialSeededState();
   }
 
@@ -209,6 +223,10 @@ export class SessionModel {
           this.planSignals.set(event.id, signal<Plan>(event.plan));
           this.planIds.set([...this.planIds(), event.id]);
         }
+        return;
+      }
+      case 'cursor': {
+        this.cursors.set(reduceCursor(this.cursors(), event.id, event.patch));
         return;
       }
       case 'planRemoved': {
@@ -313,6 +331,9 @@ export class SessionModel {
     switch (event.t) {
       case 'plan':
         this.replayPlans!.set(event.id, event.plan);
+        return;
+      case 'cursor':
+        this.replayCursors = reduceCursor(this.replayCursors ?? new Map(), event.id, event.patch);
         return;
       case 'planRemoved':
         this.replayPlans!.delete(event.id);

@@ -106,6 +106,19 @@ export interface SessionApi {
    */
   setTitle(sessionId: string, title: string): Promise<{ title?: string | null }>;
   /**
+   * `session/fork` (`capabilities.session.fork`, unstable): copy the
+   * session's history into a new, active session, at the position `cursorId`
+   * names — a cursor the source session announced that advertises `fork` —
+   * or at a point of the agent's choosing without one. The response
+   * identifies the new session; its history is not included, so the caller
+   * replays it by opening the new session.
+   */
+  fork(opts: { sessionId: string; cursorId?: string; cwd: string }): Promise<{
+    sessionId: string;
+    configOptions?: ConfigOption[];
+    commands?: import('../model/types').AvailableCommand[];
+  }>;
+  /**
    * `session/close`: per ACP it stops the session's ongoing and background
    * work, then frees the session on the agent — a stop, not a detach. Nothing
    * sends it: a session the user stops is stopped by `cancel`, and navigation

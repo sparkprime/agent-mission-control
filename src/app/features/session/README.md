@@ -25,6 +25,16 @@ A session that appears in `connection.subagents.associations()` is a subagent ch
 
 `SessionStore` enforces the same rules again, so a component that forgets still cannot send.
 
+## Forking
+
+`session/fork` copies the open session's history into a new one. Three actions, all through `SessionStore.fork`, which returns the new session's id for the caller to navigate to (the store owns no routes):
+
+- The session menu's **Fork session** needs only the capability; with no cursor the agent picks the fork point, and on v1 that is the only fork there is.
+- **Fork from here**, a hover action on an entity a cursor sits after (v2 agents announce cursors; the model keeps them and the transcript indexes them by the anchored row). Nothing shows for a cursor itself — it is position metadata, not a transcript entity.
+- **Edit message**, a hover action on a user message a cursor sits before. The fork omits the message and its text seeds the copy's draft, so the composer opens ready for the replacement.
+
+A fork is this tab's creation like `session/new` is, so leaving an empty, unprompted copy can clean it up — a replayed copy with history never reads as empty. A refused fork shows in the header's error badge, next to the rename error; the source session stays open either way.
+
 ## Stopping
 
 After the user presses Stop the session shows "Stopping…" in both the header pill and the composer until the agent reports idle. For a child, the association's idle report clears it. Work the client only inferred (a v1 turn another tab or connection started) has no end it can observe, so Stop sends the cancel and releases the session to `unknown` at once instead of waiting (`ConnectionRuntime.releaseInferredRunning`, `docs/decisions/v1-session-state.md`). Both components derive this from `SessionStore.stopping`. A cancel sent while no work is visible (the session menu's "Cancel current turn", or Stop offered after the agent refused a prompt as busy, `SessionStore.suspectedBusy`) reports no end either, so there "Stopping…" lasts a few seconds and then the composer is Send again.

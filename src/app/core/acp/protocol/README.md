@@ -28,5 +28,7 @@ The model is v2-shaped. This is how v1 differs, and so what `v1.ts` has to rebui
 | Prompts during a turn                 | not allowed                                                                            | inserted or held                                         |
 | Cancel a single tool call or terminal | not possible                                                                           | `tool_call/cancel`, `terminal/cancel`                    |
 | Client capabilities                   | filesystem, terminal, and opt-in flags for later additions                             | elicitation only; the additions are part of the protocol |
+| Session fork                          | `sessionCapabilities.fork`                                                             | `capabilities.session.fork` (same method, same params)   |
+| Session cursors                       | not opted in; a compliant v1 agent never announces them                                | `cursor_update`, upserts the model's cursor map          |
 
 History is replayed by `session/load` in v1 but by `session/resume` in v2, and v1's own `session/resume` replays nothing. `SessionApi` therefore has `openWithReplay` and `resumeWithoutReplay`, and the capabilities say which an agent supports.

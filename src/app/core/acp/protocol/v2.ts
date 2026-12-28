@@ -141,7 +141,7 @@ function normalizeV2Capabilities(response: W): AgentCapabilities {
       resume: true,
       close: true,
       delete: session?.delete != null,
-      fork: false,
+      fork: session?.fork != null,
       title: session?.title != null,
       additionalDirectories: session?.additionalDirectories != null,
     },
@@ -384,6 +384,34 @@ export class V2Adapter extends BaseAdapter {
       case 'session_message':
       case 'session_message_chunk':
         return { t: 'sessionMessage', raw: update };
+      // A cursor: one position a method can act at (the session-cursors RFD).
+      // Upsert keyed by cursorId; the reducer applies the patch semantics.
+      case 'cursor_update': {
+        const cursorId = asString(update.cursorId);
+        if (!cursorId) return null;
+        const patch: import('../model/types').CursorPatch = {};
+        if ('capabilities' in update) {
+          const caps = asObject(update.capabilities);
+          patch.capabilities = caps ? { fork: caps.fork != null } : null;
+        }
+        const anchor = asObject(update.anchor);
+        const type = asString(anchor?.type);
+        if (anchor && type) {
+          patch.anchor = {
+            type,
+            // A missing position stays unreadable rather than defaulting:
+            // guessing a side the agent did not name would place the cursor
+            // somewhere no method accepts.
+            position: asString(anchor.position) ?? '',
+            id:
+              asString(anchor.messageId) ??
+              asString(anchor.toolCallId) ??
+              asString(anchor.compactionId) ??
+              '',
+          };
+        }
+        return { t: 'cursor', id: cursorId, patch };
+      }
       default:
         // Preserved and shown generically.
         return { t: 'unknown', raw: update };
@@ -568,6 +596,20 @@ export class V2Adapter extends BaseAdapter {
         return { messageId: asString(res?.messageId) ?? undefined };
       },
       cancel: (sessionId) => peer.notify('session/cancel', { sessionId }),
+      fork: async (opts) => {
+        const res = asObject(
+          await short('session/fork', {
+            sessionId: opts.sessionId,
+            cursorId: opts.cursorId ?? null,
+            cwd: opts.cwd,
+          }),
+        );
+        return {
+          sessionId: asString(res?.sessionId) ?? '',
+          configOptions: normalizeV2ConfigOptions(res?.configOptions),
+          commands: normalizeV2Commands(res?.availableCommands),
+        };
+      },
       setConfigOption: async (sessionId, configId, value) => {
         const type = typeof value === 'boolean' ? 'boolean' : 'id';
         const res = asObject(

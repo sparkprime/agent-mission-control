@@ -107,6 +107,10 @@ export class SessionStore {
   readonly renaming = signal(false);
   /** Rename failures shown inline in the header. */
   readonly renameError = signal<string | null>(null);
+  /** `session/fork` in flight. */
+  readonly forking = signal(false);
+  /** Fork failures shown inline in the header. */
+  readonly forkError = signal<string | null>(null);
 
   private stopGrace: ReturnType<typeof setTimeout> | undefined;
   private readonly locallyCreated = new Set<string>();
@@ -808,6 +812,65 @@ export class SessionStore {
     } finally {
       this.renaming.set(false);
     }
+  }
+
+  /**
+   * Fork the open session: copy its history into a new session, at the
+   * position `cursorId` names when given — a cursor this session announced
+   * that advertises `fork` — or at a point of the agent's choosing without
+   * one. Returns the new session's id for the caller to navigate to; the
+   * store owns no routes. Null when the agent cannot fork, refuses, or the
+   * socket fails it, with the failure in `forkError`. A subagent child is
+   * never forked: its parent owns its history.
+   *
+   * The fork is recorded as this tab's own creation, so leaving it before
+   * its first prompt can clean it up like any unlaunched session; a replayed
+   * fork is never empty, so a copy with history is spared by the same check.
+   */
+  async fork(cursorId?: string): Promise<string | null> {
+    const open = this.current();
+    const api = open?.connection.sessionApi();
+    const caps = open?.connection.capabilities();
+    if (!open || !api || open.model.phase() !== 'ready') return null;
+    if (!caps?.session.fork || this.forking()) return null;
+    if (open.connection.subagents.associations().has(open.sessionId)) {
+      this.forkError.set('This is a subagent session — its parent owns its history.');
+      return null;
+    }
+    this.forkError.set(null);
+    this.forking.set(true);
+    try {
+      const result = await api.fork({ sessionId: open.sessionId, cursorId, cwd: open.cwd });
+      if (!result.sessionId) throw new Error('The agent returned no session id');
+      this.locallyCreated.add(result.sessionId);
+      open.connection.addLocalSession({
+        sessionId: result.sessionId,
+        cwd: open.cwd,
+        title: null,
+        updatedAt: new Date().toISOString(),
+      });
+      return result.sessionId;
+    } catch (err) {
+      this.forkError.set(describeError(err));
+      return null;
+    } finally {
+      this.forking.set(false);
+    }
+  }
+
+  /**
+   * The edit-a-message fork: copy the session up to just before a user
+   * message, then seed the new session's draft with the message's text, so
+   * the composer opens ready for the replacement. The draft is this
+   * browser's (`DraftStore`); the agent holds nothing of it.
+   */
+  async forkForEdit(cursorId: string, text: string): Promise<string | null> {
+    const open = this.current();
+    if (!open) return null;
+    const connId = open.connection.id;
+    const newId = await this.fork(cursorId);
+    if (newId) this.drafts.set(connId, newId, text);
+    return newId;
   }
 
   respondPermission(request: PendingRequest, outcome: PermissionOutcome): void {

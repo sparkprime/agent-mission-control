@@ -12,4 +12,4 @@ Rules shared by every reducer here:
 
 `timeline.ts` defines which entity an event addresses (`keyForEvent`), as a key of the form `type:id`. Keys are stable across replays: they are built from ids the agent assigned, or that the adapters synthesise deterministically. An entity therefore keeps its position, and a transcript can be restored by key after a reconnect.
 
-Events with no entity key (config, commands, activity, info, usage) fold into `SessionState` through `session-state.ts`. Plans are replaced wholesale by plan id and handled in `SessionModel`.
+Events with no entity key (config, commands, activity, info, usage) fold into `SessionState` through `session-state.ts`. Plans are replaced wholesale by plan id and handled in `SessionModel`. Cursors upsert into the model's cursor map through `cursor.ts`, which also maps an anchor to the entity key it names — the one place a cursor becomes placeable.

@@ -103,7 +103,10 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
         }
       </div>
       @if (renameError()) {
-        <span class="badge danger rename-error" role="alert">{{ renameError() }}</span>
+        <span class="badge danger inline-error" role="alert">{{ renameError() }}</span>
+      }
+      @if (forkError()) {
+        <span class="badge danger inline-error" role="alert">{{ forkError() }}</span>
       }
       @if (usage().size > 0) {
         <div
@@ -233,7 +236,7 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
     input.title-edit:disabled {
       opacity: 0.6;
     }
-    .rename-error {
+    .inline-error {
       flex: none;
       max-width: 32%;
       overflow: hidden;
@@ -324,7 +327,7 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
         max-width: 100%;
         overflow-wrap: anywhere;
       }
-      .rename-error {
+      .inline-error {
         order: 2;
         flex-basis: 100%;
         max-width: 100%;
@@ -355,6 +358,7 @@ export class SessionHeader {
   readonly open = this.sessionStore.current;
   readonly renaming = this.sessionStore.renaming;
   readonly renameError = this.sessionStore.renameError;
+  readonly forkError = this.sessionStore.forkError;
 
   /** The subagent association when the open session is somebody's child. */
   protected readonly childOf = computed(() => {
@@ -560,6 +564,17 @@ export class SessionHeader {
         disabled: !!child && !child.cancel,
         hint: child && !child.cancel ? 'not supported' : undefined,
         action: () => this.sessionStore.cancel(),
+      },
+      {
+        label: 'Fork session',
+        icon: 'fork',
+        disabled: !caps?.session.fork || !!child || this.sessionStore.forking(),
+        hint:
+          caps?.session.fork && !child ? undefined : child ? 'a subagent session' : 'not supported',
+        action: () =>
+          void this.sessionStore.fork().then((id) => {
+            if (id) void this.router.navigate(['/c', open.connection.id, 'd', open.cwd, 's', id]);
+          }),
       },
       {
         label: 'Open in new tab',
