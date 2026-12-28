@@ -1,9 +1,9 @@
 import type { Locator, Page } from '@playwright/test';
 
 /**
- * The browse pane: the picker shown in the main area when a rail click names
- * no session (a connection name or a project label), as a connection's
- * project list or one project's sessions.
+ * The browse pane: the page for a rail click that names no session — a
+ * connection page (directories and recent sessions) or a directory page (its
+ * sessions and the directories nested under it).
  */
 export class BrowsePage {
   constructor(readonly page: Page) {}
@@ -49,8 +49,23 @@ export class BrowsePage {
     return this.meta;
   }
 
-  /** The New session link, offered only where the rail has no project to offer it. */
+  /** The New session link, on every directory page. */
   get newSessionButton(): Locator {
     return this.root.getByRole('link', { name: 'New session' });
+  }
+
+  /** The connection page's New session in… link, which opens the directory picker. */
+  get newSessionInButton(): Locator {
+    return this.root.getByRole('link', { name: 'New session in…' });
+  }
+
+  /** The directory rows of the page's Directories list. */
+  get directoryRows(): Locator {
+    return this.root.locator('.list.directories .entry');
+  }
+
+  /** The session rows of the page's Sessions or Recent sessions list. */
+  get sessionRows(): Locator {
+    return this.root.locator('.list.sessions .entry');
   }
 }

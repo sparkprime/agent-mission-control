@@ -1,9 +1,10 @@
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /**
- * The rail: the connection → project → session tree. `expand()` on a
- * connection or project is idempotent, so specs and flows need not know
- * whether a seed already opened it.
+ * The rail: the connection → folder → project → session tree. `expand()` on a
+ * connection or project is idempotent — it also opens every folder row of
+ * the connection — so specs and flows need not know whether a seed already
+ * opened it.
  */
 
 export class RailConnection {
@@ -26,12 +27,49 @@ export class RailConnection {
     return this.row.locator('button.chevron');
   }
 
-  /** Expand the connection row (idempotent: a seeded-expanded row stays open). */
+  /**
+   * Expand the connection row (idempotent: a seeded-expanded row stays
+   * open) and then every folder row beneath it, so a project row anywhere
+   * in the hierarchy is reachable. Folder rows appear with the listing, so
+   * while it loads the loop waits on the "Loading sessions" row instead of
+   * concluding the tree is open.
+   */
   async expand(): Promise<void> {
     const expanded = await this.section.getAttribute('aria-expanded');
-    if (expanded === 'true') return;
-    await this.expandButton.click();
-    await this.section.waitFor({ state: 'attached' });
+    if (expanded !== 'true') {
+      await this.expandButton.click();
+      await this.section.waitFor({ state: 'attached' });
+    }
+    // Folder rows appear with the listing, so wait the listing out: rows
+    // arriving is the answer, and so is a loading row that came and went
+    // without any (an empty or failed list renders no folder at all). Each
+    // click waits for the row's state to flip before the next, so a slow
+    // re-render cannot make the loop click one row twice, and everything is
+    // bounded, so a stuck row fails fast instead of hanging the test.
+    const rows = this.section.locator('button.folder-toggle, div.proj-row');
+    const loading = this.section.getByText('Loading sessions');
+    const deadline = Date.now() + 15_000;
+    let sawLoading = false;
+    while (Date.now() < deadline) {
+      const collapsed = this.section.locator('button.folder-toggle[aria-expanded="false"]');
+      if ((await collapsed.count()) > 0) {
+        const toggle = collapsed.first();
+        await toggle.click({ timeout: 2_000 }).catch(() => {});
+        await expect(toggle)
+          .toHaveAttribute('aria-expanded', 'true', { timeout: 2_000 })
+          .catch(() => {});
+        continue;
+      }
+      if ((await rows.count()) > 0) break;
+      if ((await loading.count()) > 0) sawLoading = true;
+      else if (sawLoading) break;
+      await this.page.waitForTimeout(50);
+    }
+  }
+
+  /** A folder row by its label, as the rail shows it (a compact chain shows its whole path). */
+  folderRow(label: string): Locator {
+    return this.section.locator('div.folder-row').filter({ hasText: label }).first();
   }
 
   /** The connection-name link: opens the browse pane, never a new session. */

@@ -1,4 +1,11 @@
-/** Renders a connection's projects and sessions in the selected rail layout. */
+/**
+ * Renders a connection's projects and sessions in the folder tree: the one
+ * rail layout, so every project sits where it lives on the host. The rows
+ * follow one rule: a chevron expands what is beneath its row, a name
+ * navigates to that node's browse page, and the rest of the row is a
+ * pointer-only toggle. The row of the node the route addresses — a
+ * directory being browsed or a session's directory — carries the highlight.
+ */
 import { Location, NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
@@ -14,7 +21,6 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink } from '@angular/router';
 import { filter } from 'rxjs';
-import { PersistenceStore } from '../../core/persistence/local-storage';
 import { ConnectionService } from '../../core/state/connection.service';
 import type { ConnectionRuntime } from '../../core/state/connection-runtime';
 import { DraftStore } from '../../core/state/drafts';
@@ -28,7 +34,7 @@ import {
   projectDirectories,
   projectFolders,
   visibleFolderRows,
-} from './project-folders';
+} from '../../core/state/project-folders';
 
 /** One row of `Project.roots`: a root session and its nested subagent children. */
 type RailRow = Project['roots'][number];
@@ -58,7 +64,10 @@ function rowHas(row: RailRow, sessionId: string): boolean {
   imports: [RouterLink, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="proj-row">
+    <!-- The whole-row click is a pointer-only convenience, as on a connection
+         row: the chevron button and the label link are the named paths. -->
+    <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events, @angular-eslint/template/interactive-supports-focus -->
+    <div class="proj-row" [class.active]="active()" (click)="toggle($event)">
       <button
         type="button"
         class="icon-btn chevron"
@@ -69,9 +78,13 @@ function rowHas(row: RailRow, sessionId: string): boolean {
         <app-icon [name]="expanded() ? 'chevronDown' : 'chevronRight'" [size]="12" />
       </button>
       <app-icon class="proj-icon" name="folder" [size]="14" />
-      <a class="proj-label ellipsis grow" [title]="project().cwd" [routerLink]="projectLink()">{{
-        label()
-      }}</a>
+      <a
+        class="proj-label ellipsis grow"
+        [title]="project().cwd"
+        [routerLink]="projectLink()"
+        (click)="$event.stopPropagation()"
+        >{{ label() }}</a
+      >
       <button
         type="button"
         class="icon-btn row-action"
@@ -83,6 +96,7 @@ function rowHas(row: RailRow, sessionId: string): boolean {
       <a
         class="icon-btn new-session"
         [routerLink]="newSessionLink()"
+        (click)="$event.stopPropagation()"
         aria-label="New session in this project"
         title="New session in this project"
       >
@@ -215,9 +229,14 @@ function rowHas(row: RailRow, sessionId: string): boolean {
       align-items: center;
       gap: 2px;
       padding: 1px var(--pad-sm);
-      margin: 1px 8px 1px 24px;
+      margin: 1px 8px 1px calc(10px + var(--folder-indent, 0px));
       border-radius: var(--radius-sm);
       min-height: var(--row-height);
+      cursor: pointer;
+      user-select: none;
+    }
+    .proj-row.active {
+      background: var(--bg-inset);
     }
     .chevron {
       width: 18px;
@@ -238,7 +257,7 @@ function rowHas(row: RailRow, sessionId: string): boolean {
     .sessions {
       display: flex;
       flex-direction: column;
-      margin: 0 8px 4px 68px;
+      margin: 0 8px 4px calc(34px + var(--folder-indent, 0px));
     }
     .session-item {
       position: relative;
@@ -281,8 +300,8 @@ function rowHas(row: RailRow, sessionId: string): boolean {
     .child-rows {
       display: flex;
       flex-direction: column;
-      margin: 0 0 2px 26px;
-      padding-left: 10px;
+      margin: 0 0 2px 8px;
+      padding-left: 6px;
       border-left: 1px solid var(--border);
     }
     .session-row.child {
@@ -346,19 +365,9 @@ function rowHas(row: RailRow, sessionId: string): boolean {
         margin-left: 14px;
       }
     }
-    :host(.folder-layout) .proj-row {
-      margin-left: calc(10px + var(--folder-indent));
-    }
-    :host(.folder-layout) .sessions {
-      margin-left: calc(34px + var(--folder-indent));
-    }
-    :host(.folder-layout) .child-rows {
-      margin-left: 8px;
-      padding-left: 6px;
-    }
     @media (width <= 900px) {
-      :host(.folder-layout) .sessions {
-        margin-left: calc(44px + var(--folder-indent));
+      .sessions {
+        margin-left: calc(44px + var(--folder-indent, 0px));
       }
     }
   `,
@@ -367,6 +376,8 @@ class RailProject {
   readonly runtime = input.required<ConnectionRuntime>();
   readonly project = input.required<Project>();
   readonly label = input.required<string>();
+  /** The directory the route addresses, for the row highlight. */
+  readonly activeCwd = input<string | null>(null);
 
   private readonly menuService = inject(MenuService);
   private readonly sessionStore = inject(SessionStore);
@@ -375,6 +386,8 @@ class RailProject {
   private readonly location = inject(Location);
 
   readonly expanded = computed(() => this.runtime().isProjectExpanded(this.project().cwd));
+  /** The row highlight: the route addresses this directory, browsed or as a session's. */
+  readonly active = computed(() => this.activeCwd() === this.project().cwd);
   /** The full view, once `showAll` zoomed the preview out to every loaded row. */
   readonly fullyShown = computed(() => this.runtime().isProjectFullyShown(this.project().cwd));
   /**
@@ -649,7 +662,7 @@ class RailProject {
 
 @Component({
   selector: 'app-rail-projects',
-  imports: [Icon, NgTemplateOutlet, RailProject],
+  imports: [RouterLink, Icon, NgTemplateOutlet, RailProject],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ng-container *ngTemplateOutlet="branch; context: { $implicit: rows() }" />
@@ -657,33 +670,46 @@ class RailProject {
       @for (row of rows; track row.cwd) {
         @if (row.project) {
           <app-rail-project
-            [class.folder-layout]="folderLayout()"
             [style.--folder-indent]="indent(row.depth)"
             [runtime]="runtime()"
             [project]="row.project"
             [label]="row.label"
+            [activeCwd]="activeCwd()"
           >
             @if (row.children.length) {
               <ng-container *ngTemplateOutlet="branch; context: { $implicit: row.children }" />
             }
           </app-rail-project>
         } @else {
-          <button
-            type="button"
+          <!-- The whole-row click is a pointer-only convenience, as on a
+               connection row: the chevron button and the label link are the
+               named paths. -->
+          <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events, @angular-eslint/template/interactive-supports-focus -->
+          <div
             class="folder-row"
             [style.--folder-indent]="indent(row.depth)"
-            [attr.aria-expanded]="row.expanded"
-            [title]="row.paths[row.paths.length - 1]"
-            (click)="toggleFolder(row)"
+            [class.active]="isActiveFolder(row)"
+            (click)="toggleFolder(row, $event)"
           >
-            <app-icon
-              class="folder-chevron"
-              [name]="row.expanded ? 'chevronDown' : 'chevronRight'"
-              [size]="12"
-            />
+            <button
+              type="button"
+              class="icon-btn folder-toggle"
+              [attr.aria-expanded]="row.expanded"
+              [attr.aria-label]="row.label"
+              [title]="row.paths[row.paths.length - 1]"
+              (click)="toggleFolder(row, $event)"
+            >
+              <app-icon [name]="row.expanded ? 'chevronDown' : 'chevronRight'" [size]="12" />
+            </button>
             <app-icon name="folder" [size]="14" />
-            <span class="ellipsis">{{ row.label }}</span>
-          </button>
+            <a
+              class="folder-link ellipsis"
+              [title]="row.paths[row.paths.length - 1]"
+              [routerLink]="['/c', runtime().id, 'd', row.paths[row.paths.length - 1]]"
+              (click)="$event.stopPropagation()"
+              >{{ row.label }}</a
+            >
+          </div>
           @if (row.children.length) {
             <ng-container *ngTemplateOutlet="branch; context: { $implicit: row.children }" />
           }
@@ -700,29 +726,40 @@ class RailProject {
       align-items: center;
       gap: 4px;
       padding: 1px var(--pad-sm);
-      margin: 1px 8px 1px calc(10px + var(--folder-indent));
+      margin: 1px 8px 1px calc(10px + var(--folder-indent, 0px));
       border-radius: var(--radius-sm);
       min-height: var(--row-height);
-      width: calc(100% - 18px - var(--folder-indent));
+      width: calc(100% - 18px - var(--folder-indent, 0px));
       text-align: start;
       font-size: 12px;
       color: var(--text-muted);
+      cursor: pointer;
+      user-select: none;
     }
     .folder-row:hover {
       background: var(--bg-hover);
       color: var(--text);
     }
-    .folder-chevron {
-      display: grid;
-      place-items: center;
+    .folder-row.active {
+      background: var(--bg-inset);
+      color: var(--text);
+    }
+    .folder-toggle {
       width: 18px;
+      height: 18px;
     }
     .folder-row app-icon {
       flex: none;
     }
+    .folder-link {
+      color: inherit;
+      text-decoration: none;
+      min-width: 0;
+    }
     @media (width <= 900px) {
-      .folder-chevron {
+      .folder-toggle {
         width: 32px;
+        height: 36px;
       }
     }
   `,
@@ -731,29 +768,27 @@ class RailProjects {
   private readonly connections = inject(ConnectionService);
 
   readonly runtime = input.required<ConnectionRuntime>();
-  readonly folderLayout = input.required<boolean>();
+  /** The directory the route addresses, for the row highlight. */
+  readonly activeCwd = input<string | null>(null);
 
   private readonly folders = computed(() => projectFolders(this.runtime().projects()));
 
-  readonly rows = computed(() => {
-    const runtime = this.runtime();
-    if (this.folderLayout()) {
-      return visibleFolderRows(this.folders(), (cwd) => runtime.isProjectExpanded(cwd));
-    }
-    return runtime.projects().map((project) => ({
-      cwd: project.cwd,
-      label: project.label,
-      depth: 0,
-      project,
-      children: [],
-    }));
-  });
+  readonly rows = computed(() =>
+    visibleFolderRows(this.folders(), (cwd) => this.runtime().isProjectExpanded(cwd)),
+  );
 
   indent(depth: number): string {
     return `${depth * 8}px`;
   }
 
-  toggleFolder(row: FolderRow): void {
+  /** The row highlight: the route addresses one of the paths this compact row stands for. */
+  isActiveFolder(row: FolderRow): boolean {
+    const active = this.activeCwd();
+    return active !== null && row.paths.some((path) => path === active);
+  }
+
+  toggleFolder(row: FolderRow, event: Event): void {
+    event.stopPropagation();
     this.connections.setProjectPathExpanded(this.runtime().id, row.paths, !row.expanded);
   }
 }
@@ -855,7 +890,7 @@ class RailProjects {
                   @if (runtime.listing() && runtime.projects().length === 0) {
                     <div class="conn-status"><span class="spinner"></span> Loading sessions…</div>
                   }
-                  <app-rail-projects [runtime]="runtime" [folderLayout]="folderLayout()" />
+                  <app-rail-projects [runtime]="runtime" [activeCwd]="routeCwd()" />
                 }
               }
             }
@@ -926,6 +961,9 @@ class RailProjects {
       min-height: var(--row-height);
       cursor: pointer;
       user-select: none;
+    }
+    .conn-row.active-conn {
+      background: var(--bg-inset);
     }
     .conn-row.disabled {
       color: var(--text-faint);
@@ -1011,19 +1049,33 @@ export class Rail {
   private readonly sessionStore = inject(SessionStore);
   private readonly menu = inject(MenuService);
   private readonly router = inject(Router);
-  private readonly persistence = inject(PersistenceStore);
   private readonly navigated = toSignal(
     this.router.events.pipe(filter((event) => event instanceof NavigationEnd)),
   );
 
   readonly runtimes = this.connections.runtimes;
-  readonly folderLayout = computed(() => this.persistence.prefs().projectLayout === 'folder-tree');
 
   readonly openSession = this.sessionStore.current;
 
+  /**
+   * The node the route addresses: the connection of a browse or session
+   * route, and its directory. Both come from the route rather than the open
+   * session so a browsed node highlights too; a session route names the
+   * same directory the session runs in, so the row that owns the open
+   * session carries the same highlight.
+   */
+  private readonly routeConnection = computed(() => {
+    this.navigated();
+    return this.router.routerState.snapshot.root.firstChild?.paramMap.get('connectionId') ?? null;
+  });
+  readonly routeCwd = computed(() => {
+    this.navigated();
+    const cwd = this.router.routerState.snapshot.root.firstChild?.paramMap.get('cwd');
+    return cwd ? normalizeCwd(cwd) : null;
+  });
+
   constructor() {
     effect(() => {
-      if (!this.folderLayout()) return;
       this.navigated();
       const params = this.router.routerState.snapshot.root.firstChild?.paramMap;
       const connectionId = params?.get('connectionId');
@@ -1075,7 +1127,7 @@ export class Rail {
   }
 
   isActiveConnection(connId: string): boolean {
-    return this.openSession()?.connection.id === connId;
+    return this.routeConnection() === connId;
   }
 
   /** The head glyph of a connection row; null means a spinner. */

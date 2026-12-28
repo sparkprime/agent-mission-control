@@ -292,7 +292,8 @@ test.describe('connections', () => {
     await conn.reconnectButton.click();
     await expect(conn.row).toHaveAttribute('title', /Connected/);
     // A successful Reconnect fetches the list (the error dropped it), so the
-    // agent's project appears without another nudge.
+    // agent's projects appear; the folder rows start collapsed, so open them.
+    await conn.expand();
     await expect(conn.project('agent-mission-control').node).toBeVisible();
     await settled(page, agent);
   });

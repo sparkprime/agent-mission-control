@@ -132,7 +132,6 @@ export interface PersistedConnection {
 export interface DisplayPreferences {
   theme: 'system' | 'light' | 'dark';
   density: 'comfortable' | 'compact';
-  projectLayout: 'flat' | 'folder-tree';
   collapseThinking: boolean;
   collapseToolCalls: boolean;
   /** `true`: Enter sends, Shift+Enter newline. `false`: the reverse. */
@@ -224,13 +223,12 @@ export interface PersistedDoc {
 }
 
 const STORAGE_KEY = 'agent-mission-control:v1';
-const CURRENT_VERSION = 11;
+const CURRENT_VERSION = 12;
 
 function defaultPreferences(): DisplayPreferences {
   return {
     theme: 'system',
     density: 'comfortable',
-    projectLayout: 'flat',
     collapseThinking: true,
     collapseToolCalls: true,
     enterToSend: true,
@@ -308,6 +306,13 @@ const migrations: Record<number, (doc: Record<string, unknown>) => Record<string
   // v10 → v11: connections gain the token endpoint's request headers.
   // `normalizeDoc` fills them in.
   10: (doc) => ({ ...doc, version: 11 }),
+  // v11 → v12: the rail's project layout becomes the folder tree, the one
+  // layout; the preference is gone.
+  11: (doc) => {
+    const prefs = { ...((doc.prefs as Record<string, unknown>) ?? {}) };
+    delete prefs.projectLayout;
+    return { ...doc, version: 12, prefs };
+  },
 };
 
 /** What a `mutate` returns from its function when the change cannot apply. */

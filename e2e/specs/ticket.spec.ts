@@ -108,6 +108,8 @@ test.describe('ticket exchange', () => {
     const rail = new Rail(page);
     const conn = rail.connection('fake-v2');
     await expect(conn.row).toHaveAttribute('title', /Connected/);
+    // The connection is seeded expanded, but its folder rows start collapsed.
+    await conn.expand();
     const project = conn.project('agent-mission-control');
     await expect(project.node).toBeVisible();
 

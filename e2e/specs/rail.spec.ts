@@ -4,6 +4,7 @@ import { Rail } from '../pages/rail';
 import { AddProjectDialog } from '../pages/add-project';
 import { SessionPage } from '../pages/session';
 import { openSeededSession } from '../pages/flows';
+import { BrowsePage } from '../pages/browse';
 import { menu } from '../pages/menu';
 
 /**
@@ -12,24 +13,23 @@ import { menu } from '../pages/menu';
  * session list.
  */
 test.describe('rail and projects', () => {
-  test('seeded sessions group into projects ordered by recent activity', async ({
-    page,
-    agent,
-  }) => {
+  test('seeded projects nest in the folder tree', async ({ page, agent }) => {
     await seed(page, agent);
     await page.goto('/');
     const rail = new Rail(page);
     const conn = rail.connection('fake-v2');
     await conn.expand();
+    // The seeded directories share '/home/user', which shows as one row.
+    await expect(conn.folderRow('/home/user')).toBeVisible();
+    // Sibling directories sort by name, and a project nested under another
+    // sits beside its parent, always visible.
     await expect(conn.project('agent-mission-control').node).toBeVisible();
-    await expect(conn.project('ui').node).toBeVisible();
     await expect(conn.project('notes').node).toBeVisible();
-    // Projects are ordered by their most recent session activity.
     const labels = await conn.section.locator('div.proj-row a.proj-label').allInnerTexts();
     expect(labels).toEqual(['agent-mission-control', 'ui', 'notes']);
   });
 
-  test('folder tree is optional, compact and independent on each connection', async ({
+  test('the folder tree is the one layout, compact and independent on each connection', async ({
     page,
     agent,
     allow,
@@ -51,24 +51,34 @@ test.describe('rail and projects', () => {
     const rail = new Rail(page);
     const conn = rail.connection('fake-v2');
     const other = rail.connection('fake-v1');
-    await expect(conn.project('alpha').node).toBeVisible();
-
-    await rail.settingsLink.click();
-    const layout = page.getByLabel('Project layout');
-    await expect(layout).toHaveValue('flat');
-    await layout.selectOption({ label: 'Folder tree' });
+    // The chain of folders with no projects of their own is one row, and the
+    // projects under it start hidden behind it.
     const folder = conn.section.getByRole('button', { name: '/work/team', exact: true });
     const otherFolder = other.section.getByRole('button', { name: '/work/team', exact: true });
+    await expect(folder).toBeVisible();
     await expect(conn.project('tools').node).toBeHidden();
-    await folder.click();
     await expect(otherFolder).toHaveAttribute('aria-expanded', 'false');
 
+    // The row's name navigates to the directory's page, and the visit
+    // reveals the directory in the rail behind it.
+    await conn.folderRow('/work/team').locator('a.folder-link').click();
+    const browse = new BrowsePage(page);
+    await expect(browse.projectPath).toHaveText('/work/team');
+    await page.goBack();
+    await expect(conn.project('tools').node).toBeVisible();
+
+    // The chevron collapses and expands, on this connection only.
+    await folder.click();
+    await expect(conn.project('tools').node).toBeHidden();
+    await folder.click();
     const tools = conn.project('tools');
     await expect(tools.labelLink).toHaveAttribute(
       'href',
       '/c/' + primary.id + '/d/' + encodeURIComponent(cwd),
     );
-    await expect(conn.project('alpha').node).toBeHidden();
+    // Nested projects sit beside their parent; the project's chevron shows
+    // its sessions.
+    await expect(conn.project('alpha').node).toBeVisible();
     await tools.expand();
     await expect(tools.sessionRow('Tools status')).toBeVisible();
     await expect(conn.section.locator('.proj-label, .session-title')).toHaveText([
@@ -77,16 +87,14 @@ test.describe('rail and projects', () => {
       'zeta',
       'Tools status',
     ]);
+    await expect(otherFolder).toHaveAttribute('aria-expanded', 'false');
 
+    // Folder expansion persists across a reload.
     allow.socketClose();
     await page.reload();
-    await expect(layout).toHaveValue('folder-tree');
     await expect(tools.sessionRow('Tools status')).toBeVisible();
     await expect(otherFolder).toHaveAttribute('aria-expanded', 'false');
-    await layout.selectOption({ label: 'Flat' });
-    await expect(folder).toBeHidden();
-    await expect(conn.project('alpha').node).toBeVisible();
-    await expect(tools.sessionRow('Tools status')).toBeVisible();
+    await settled(page, agent);
   });
 
   test('a project deep link reveals folder ancestors once, before listing', async ({
@@ -101,7 +109,7 @@ test.describe('rail and projects', () => {
       { cwd: 'C:\\work\\engine\\src\\repo', title: 'Repo status' },
       { cwd, title: 'Widget status' },
     ]);
-    const [connection] = await seed(page, agent, { prefs: { projectLayout: 'folder-tree' } });
+    const [connection] = await seed(page, agent);
     await page.goto('/c/' + connection.id + '/d/' + encodeURIComponent(cwd));
 
     const conn = new Rail(page).connection('fake-v2');
@@ -122,15 +130,14 @@ test.describe('rail and projects', () => {
     await settled(page, agent);
   });
 
-  test('projects are derived from cwd, with a parent folder for duplicate basenames', async ({
+  test('projects are derived from cwd, and same-named directories stay distinct in the tree', async ({
     page,
     agent,
     allow,
   }) => {
     await seed(page, agent);
     await page.goto('/');
-    // Create a session in a second folder named 'notes': both labels
-    // gain a parent folder.
+    // Create a session in a second folder named 'notes'.
     const rail = new Rail(page);
     const conn = rail.connection('fake-v2');
     await conn.expand();
@@ -149,8 +156,11 @@ test.describe('rail and projects', () => {
     await expect(session.composer.send).toBeVisible();
     await page.goto('/');
     await conn.expand();
-    await expect(conn.project('user/notes').node).toBeVisible();
-    await expect(conn.project('demo/notes').node).toBeVisible();
+    // The two 'notes' directories are distinct rows in the tree: one
+    // directly under '/home/user', one under 'demo'.
+    const notesRows = conn.section.locator('div.proj-row').filter({ hasText: 'notes' });
+    await expect(notesRows).toHaveCount(2);
+    await expect(conn.folderRow('demo')).toBeVisible();
     await settled(page, agent);
   });
 
@@ -169,8 +179,11 @@ test.describe('rail and projects', () => {
     });
     await page.goto('/');
     const rail = new Rail(page);
-    await expect(rail.connection('fake-v1').project('elsewhere').node).toBeVisible();
+    const otherConn = rail.connection('fake-v1');
+    await otherConn.expand();
+    await expect(otherConn.project('elsewhere').node).toBeVisible();
     const conn = rail.connection('fake-v2');
+    await conn.expand();
     const notes = conn.project('notes');
     await expect(notes.node).toBeVisible();
 
@@ -190,6 +203,7 @@ test.describe('rail and projects', () => {
     await page.goto('/');
     const rail = new Rail(page);
     const conn = rail.connection('fake-v2');
+    await conn.expand();
     const project = conn.project('agent-mission-control');
     await expect(project.node).toBeVisible();
     await project.expand();

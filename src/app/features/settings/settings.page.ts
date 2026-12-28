@@ -51,17 +51,6 @@ import { ConnectionManager } from '../connections/connection-manager';
               <option value="split">Split</option>
             </select>
           </label>
-          <label class="field grow">
-            <span class="label-text">Project layout</span>
-            <select
-              class="input"
-              [value]="prefs().projectLayout"
-              (change)="set('projectLayout', $any($event.target).value)"
-            >
-              <option value="flat">Flat</option>
-              <option value="folder-tree">Folder tree</option>
-            </select>
-          </label>
         </div>
       </section>
 

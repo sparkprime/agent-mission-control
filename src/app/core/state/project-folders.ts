@@ -1,5 +1,5 @@
 /** Builds the rail's directory hierarchy from known projects, without resolving host paths. */
-import type { Project } from '../../core/state/project-index';
+import type { Project } from './project-index';
 
 interface Directory {
   cwd: string;
@@ -73,7 +73,11 @@ export interface FolderRow {
 
 type TreeRow = ProjectRow | FolderRow;
 
-/** Compact runs of group-only folders, keeping projects as their own rows. */
+/**
+ * The rows of the rail's folder tree. A project's nested projects and
+ * folders are always among them: the tree shows the directory structure
+ * unconditionally, and only a node's sessions wait behind its chevron.
+ */
 export function visibleFolderRows(
   roots: readonly Folder[],
   isExpanded: (cwd: string) => boolean,
@@ -90,7 +94,7 @@ export function visibleFolderRows(
           label,
           depth,
           project: folder.project,
-          children: isExpanded(folder.cwd) ? branch([...folder.children.values()], depth + 1) : [],
+          children: branch([...folder.children.values()], depth + 1),
         };
       }
       let end = folder;
@@ -113,4 +117,51 @@ export function visibleFolderRows(
     });
   }
   return branch(roots, 0);
+}
+
+/** One directory beneath a browse page: where its link goes and what it is called. */
+export interface ChildDirectory {
+  path: string;
+  label: string;
+}
+
+function findFolder(roots: readonly Folder[], cwd: string): Folder | undefined {
+  let children = new Map(roots.map((folder) => [folder.cwd, folder]));
+  let node: Folder | undefined;
+  for (const directory of projectDirectories(cwd)) {
+    const next = children.get(directory.cwd);
+    if (!next) {
+      // A volume without its own project is flattened out of the roots, so
+      // the first, volume directory of a lookup can be nowhere to find.
+      if (node === undefined && directory.volume) continue;
+      return undefined;
+    }
+    node = next;
+    children = node.children;
+  }
+  return node;
+}
+
+/**
+ * The directories one branch below `cwd`, for the browse page of a node:
+ * group-only chains are compacted the way the rail compacts them, and the
+ * row's path is where the chain ends — a project when it holds one, the
+ * branch point when it does not.
+ */
+export function childDirectories(projects: readonly Project[], cwd: string): ChildDirectory[] {
+  const node = findFolder(projectFolders(projects), cwd);
+  if (!node) return [];
+  return [...node.children.values()]
+    .sort((a, b) => a.name.localeCompare(b.name) || a.cwd.localeCompare(b.cwd))
+    .map((child): ChildDirectory => {
+      let end = child;
+      const names = [child.name];
+      while (!end.project && end.children.size === 1) {
+        const [next] = end.children.values();
+        if (next.project) break;
+        end = next;
+        names.push(end.name);
+      }
+      return { path: end.cwd, label: names.join('/') };
+    });
 }

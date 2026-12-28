@@ -11,6 +11,7 @@ SessionStore       the one session this tab shows, and every action on it: promp
 SessionModel       that session's transcript and state, as signals; fed by the reducers
 drafts             the unsent composer content per session: text in the shared document, images in the tab's memory
 project-index      derives projects from a session list
+project-folders    the folder tree over those projects: the rail's rows and the browse page's nested directories
 ```
 
 State is held in signals, and components read them. They change it only through the methods of these classes.

@@ -1,17 +1,20 @@
 # rail
 
-The left-hand tree of every connection, its projects and their sessions. It owns no data: the projects and nested subagent children come from `ConnectionRuntime.projects()` (see `core/state/project-index.ts`), and the browse pane in `features/browse` is built from the same index, so the two cannot disagree. `Rail` renders connections; `RailProject` renders one project node.
+The left-hand tree of every connection, its projects and their sessions. It owns no data: the projects and nested subagent children come from `ConnectionRuntime.projects()` (see `core/state/project-index.ts`), the folder rows from `core/state/project-folders.ts`, and the browse pane in `features/browse` is built from the same index, so the two cannot disagree. `Rail` renders connections; `RailProject` renders one project node.
 
-## Project layout
+## The tree
 
-**Flat** lists each connection's projects by recent activity. **Folder tree** groups the same projects by working-directory prefixes within their connection and sorts folder siblings by name. A group-only folder expands with a click anywhere on its row, and a chain of group-only folders fits on one row. A folder that has its own sessions keeps the project row and its actions; its chevron expands both its sessions and any nested projects. Each displayed folder level adds eight pixels of indentation.
+The folder tree is the one layout (`docs/decisions/one-rail-layout.md`): a connection's projects group by working-directory prefixes, folder siblings sort by name, and a chain of group-only folders fits on one row. A directory that has its own sessions keeps the project row and its actions; the projects and folders nested under it are always visible beside it, and its chevron expands only its sessions. Each displayed folder level adds eight pixels of indentation.
 
-Both layouts use the same tab-local expansion keys for project paths. Folder tree also uses them for group-only paths: a compact row toggles every path it represents. Navigating to a project or session reveals its ancestor folders once, including when the connection's listing hasn't arrived yet.
+Every row follows one rule: the chevron expands what is beneath the row, the name navigates to that node's browse page (`features/browse`), and the rest of the row is a pointer-only toggle. The row of the node the route addresses — the directory being browsed, or the directory of the open session — carries the highlight, along with the connection row of the route's connection.
+
+Expansion uses tab-local keys for project paths, group-only paths among them: a compact row toggles every path it represents. Navigating to a project or session reveals its ancestor folders once, including when the connection's listing hasn't arrived yet.
 
 ## Rows
 
 - **Connection**: a leading glyph, name, and the agent's name and version once known. Clicking the row toggles expansion. Expanding is what opens a connection's socket (unless auto-connect already did), so on a connection that isn't connected the same click also connects or retries. A disabled connection still expands, to a row offering Enable; it never opens a socket.
-- **Project**: folder icon, label (full path as tooltip), a "+" to start a session, and a menu. Nested folders appear above the project's own sessions.
+- **Folder**: chevron, folder icon and label. The row toggles the chain it stands for; the label navigates to the directory's browse page.
+- **Project**: folder icon, label (full path as tooltip), a "+" to start a session, and a menu. Nested folders and projects appear above the project's own sessions.
 - **Session**: title and relative time, highlighted when it is the one open in this tab. Subagent children nest under their parent row, indented, marked with a bot glyph and one step quieter. They are never root rows. The group is collapsed until expanded with the parent row's chevron, so a session that delegates a lot does not flood the rail; the chevron's tooltip says how many children are hidden.
 - **Show all**: the end of an expanded project's preview. An expanded project shows its ten most recent root rows, and this row reveals the rest — the count it states is exact when the listing holds every session, and merely "Show all sessions" when the project still pages on the agent. The session open in this tab never falls out of the preview: its row, or the parent row of the subagent open in it, is appended to the ten when the preview would cut it, so the reveal on opening a session lands on a visible row.
 - **More**: pages in a project's older sessions, offered only in the full view — the preview's "Show all" is the way to reach it. The connection's own refresh loads its whole listing, so only a project whose `cwd`-filtered pages outlast it needs one.
