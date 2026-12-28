@@ -23,12 +23,17 @@ import {
 import { Icon } from '../../ui/icon';
 import { Rail } from '../rail/rail';
 import { TabStore } from '../../core/persistence/tab-store';
+import { ConnectionService } from '../../core/state/connection.service';
 import { PageTitle } from './title';
 
 /**
  * The rail is resizable (200–520px, also by arrow keys on its separator) and
- * collapsible. At 900px and below it becomes a full-screen panel with its own transient
- * visibility; wide layouts use this tab's stored visibility and width.
+ * collapsible; the toggle sits in the main pane's top-left corner in both
+ * states, so showing and hiding is always the same click in the same place.
+ * At 900px and below it becomes a full-screen panel with its own transient
+ * visibility, and the top bar carries a home arrow in place of the brand
+ * (the brand, on home), the Sessions button — marked when some session
+ * needs input — and Settings.
  */
 @Component({
   selector: 'app-shell',
@@ -65,25 +70,25 @@ import { PageTitle } from './title';
               </button>
               <h2 id="sessions-heading" class="brand-name grow">Sessions</h2>
             } @else {
-              <img class="brand-mark" src="favicon.svg" alt="" width="22" height="22" />
-              <span class="brand-name grow ellipsis">Mission Control</span>
+              <a class="brand-link" routerLink="/">
+                <img class="brand-mark" src="favicon.svg" alt="" width="22" height="22" />
+                <span class="brand-name grow ellipsis">Mission Control</span>
+              </a>
             }
-            <a class="icon-btn" routerLink="/settings" aria-label="Settings" title="Settings">
-              <app-icon name="settings" [size]="15" />
-            </a>
-            @if (!narrow()) {
-              <button
-                type="button"
-                class="icon-btn"
-                (click)="hideRail()"
-                aria-label="Hide sessions"
-                title="Hide sessions"
-              >
-                <app-icon name="panel" [size]="15" />
-              </button>
+            @if (narrow()) {
+              <a class="icon-btn" routerLink="/settings" aria-label="Settings" title="Settings">
+                <app-icon name="settings" [size]="15" />
+              </a>
             }
           </div>
           <app-rail />
+          @if (!narrow()) {
+            <div class="rail-foot">
+              <a class="foot-link" routerLink="/settings">
+                <app-icon name="settings" [size]="15" /> Settings
+              </a>
+            </div>
+          }
           @if (!narrow()) {
             <div
               class="resize-handle"
@@ -99,8 +104,17 @@ import { PageTitle } from './title';
       <main class="main-pane" [inert]="drawerOpen()">
         @if (narrow()) {
           <nav class="mobile-bar" aria-label="Mission Control">
-            <img class="brand-mark" src="favicon.svg" alt="" width="22" height="22" />
-            <span class="brand-name grow ellipsis">Mission Control</span>
+            @if (isHome()) {
+              <a class="brand-link" routerLink="/">
+                <img class="brand-mark" src="favicon.svg" alt="" width="22" height="22" />
+                <span class="brand-name grow ellipsis">Mission Control</span>
+              </a>
+            } @else {
+              <a class="icon-btn" routerLink="/" aria-label="Home" title="Home">
+                <app-icon name="arrowLeft" [size]="18" />
+              </a>
+              <span class="grow"></span>
+            }
             <button
               #showSessions
               type="button"
@@ -112,29 +126,34 @@ import { PageTitle } from './title';
               (click)="showRail()"
             >
               <app-icon name="panel" [size]="18" /> Sessions
+              @if (needsAttention()) {
+                <span class="dot warn attention" aria-hidden="true"></span>
+              }
             </button>
             <a class="icon-btn" routerLink="/settings" aria-label="Settings" title="Settings">
               <app-icon name="settings" [size]="18" />
             </a>
           </nav>
-        } @else if (!railVisible()) {
+        } @else {
           <button
             type="button"
             class="rail-toggle icon-btn"
-            (click)="showRail()"
-            aria-label="Show sessions"
-            title="Show sessions"
+            (click)="toggleRail()"
+            [attr.aria-label]="railVisible() ? 'Hide sessions' : 'Show sessions'"
+            [title]="railVisible() ? 'Hide sessions' : 'Show sessions'"
           >
             <app-icon name="panel" [size]="15" />
           </button>
-          <a
-            class="settings-toggle icon-btn"
-            routerLink="/settings"
-            aria-label="Settings"
-            title="Settings"
-          >
-            <app-icon name="settings" [size]="15" />
-          </a>
+          @if (!railVisible()) {
+            <a
+              class="settings-toggle icon-btn"
+              routerLink="/settings"
+              aria-label="Settings"
+              title="Settings"
+            >
+              <app-icon name="settings" [size]="15" />
+            </a>
+          }
         }
         <div class="screen"><router-outlet /></div>
       </main>
@@ -181,6 +200,14 @@ import { PageTitle } from './title';
       font-size: 14px;
       letter-spacing: -0.01em;
     }
+    .brand-link {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      text-decoration: none;
+      color: var(--text);
+    }
     .rail-toggle {
       position: absolute;
       top: 8px;
@@ -218,7 +245,30 @@ import { PageTitle } from './title';
     .shell.rail-hidden .rail-pane {
       display: none;
     }
+    .rail-foot {
+      flex: none;
+      display: flex;
+      padding: 6px 8px 8px 14px;
+      border-top: 1px solid var(--border);
+    }
+    .foot-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 6px;
+      border-radius: var(--radius-sm);
+      color: var(--text-muted);
+      font-size: 12.5px;
+      text-decoration: none;
+    }
+    .foot-link:hover {
+      background: var(--bg-hover);
+      color: var(--text);
+    }
     @media (width > 900px) {
+      .main-pane {
+        --head-inset: 48px;
+      }
       .shell.rail-hidden .main-pane {
         --head-inset: 82px;
       }
@@ -262,6 +312,9 @@ import { PageTitle } from './title';
         padding-inline: 8px;
         font-weight: 600;
       }
+      .sessions-toggle .dot {
+        margin-inline-start: 2px;
+      }
       .mobile-bar .icon-btn {
         width: 44px;
         height: 44px;
@@ -271,6 +324,7 @@ import { PageTitle } from './title';
 })
 export class Shell {
   private readonly tab = inject(TabStore);
+  private readonly connections = inject(ConnectionService);
   // Instantiating `PageTitle` is its side effect: it watches the router and
   // the session state, and owns `document.title` for the tab's lifetime.
   private readonly pageTitle = inject(PageTitle);
@@ -290,6 +344,29 @@ export class Shell {
     this.narrow() ? this.drawerOpen() : this.tab.railVisible(),
   );
   readonly visibleHeight = signal<string | null>(null);
+
+  /** The route's URL, kept current on every navigation. */
+  private readonly url = signal(this.router.url);
+  /** The home page is where the mobile bar shows the brand; elsewhere an arrow. */
+  readonly isHome = computed(() => this.url() === '/' || this.url() === '');
+  /**
+   * Whether any session on any connection waits on this browser: the mark on
+   * the mobile Sessions button. The last thing each connection heard, the
+   * same sources the rail rows and the home page read.
+   */
+  readonly needsAttention = computed(() =>
+    this.connections
+      .runtimes()
+      .some((runtime) =>
+        runtime
+          .sessions()
+          .some(
+            (session) =>
+              runtime.hasHeldRequests(session.sessionId) ||
+              runtime.activityOf(session.sessionId)?.state === 'requires_action',
+          ),
+      ),
+  );
 
   private resizing = false;
 
@@ -313,6 +390,7 @@ export class Shell {
     }
 
     this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
+      if (event instanceof NavigationEnd) this.url.set(event.urlAfterRedirects);
       if (
         this.drawerOpen() &&
         (event instanceof NavigationEnd ||
@@ -322,6 +400,12 @@ export class Shell {
         this.hideRail();
       }
     });
+  }
+
+  /** The wide layout's corner toggle: one click, same place, both states. */
+  toggleRail(): void {
+    if (this.railVisible()) this.hideRail();
+    else this.showRail();
   }
 
   showRail(): void {

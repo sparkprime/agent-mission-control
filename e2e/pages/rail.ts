@@ -217,4 +217,9 @@ export class Rail {
   get settingsLink(): Locator {
     return this.page.getByRole('link', { name: 'Settings' });
   }
+
+  /** The brand in the shell's brand row: the one in-app link to the home page. */
+  get brandLink(): Locator {
+    return this.page.getByRole('link', { name: 'Mission Control' });
+  }
 }

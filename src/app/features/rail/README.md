@@ -19,7 +19,7 @@ Expansion uses tab-local keys for project paths, group-only paths among them: a 
 - **Show all**: the end of an expanded project's preview. An expanded project shows its ten most recent root rows, and this row reveals the rest — the count it states is exact when the listing holds every session, and merely "Show all sessions" when the project still pages on the agent. The session open in this tab never falls out of the preview: its row, or the parent row of the subagent open in it, is appended to the ten when the preview would cut it, so the reveal on opening a session lands on a visible row.
 - **More**: pages in a project's older sessions, offered only in the full view — the preview's "Show all" is the way to reach it. The connection's own refresh loads its whole listing, so only a project whose `cwd`-filtered pages outlast it needs one.
 
-Settings is not linked from the rail: the shell's brand row owns the Settings link, so the tree takes the rail's full height.
+Settings sits in the rail pane's footer (the shell's chrome, on the drawer's header on a narrow screen), so the tree takes the rail's full height.
 
 The connection name and the project label name no session, so they link to the browse pane and never create anything; see `features/browse`. The project "+" starts a session in that project's directory via `/c/:id/d/:cwd/new` (`features/session`). The connection's "New session in…" opens the directory picker (`features/projects`).
 

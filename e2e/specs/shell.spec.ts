@@ -73,6 +73,28 @@ test.describe('the shell', () => {
     await settled(page, agent);
   });
 
+  test('the wide toggle anchors to the pane corner, shown or hidden', async ({ page, agent }) => {
+    const boxOf = async (name: string) => {
+      const box = await page.getByRole('button', { name }).boundingBox();
+      if (!box) throw new Error('no box for ' + name);
+      return { x: box.x, y: box.y };
+    };
+    // Shown, the toggle sits at the boundary, the rail's right edge.
+    const shown = await boxOf('Hide sessions');
+    expect(shown.y).toBe(8);
+    await page.getByRole('button', { name: 'Hide sessions' }).click();
+    // Hidden, the same button keeps the corner at the same height; Settings
+    // joins it while the rail is gone.
+    const hidden = await boxOf('Show sessions');
+    expect(hidden).toEqual({ x: 10, y: shown.y });
+    await expect(page.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Show sessions' }).click();
+    expect(await boxOf('Hide sessions')).toEqual(shown);
+    // Shown again, Settings lives in the rail's footer instead.
+    await expect(page.locator('.rail-foot').getByRole('link', { name: 'Settings' })).toBeVisible();
+    await settled(page, agent);
+  });
+
   test('a narrow viewport makes the rail fill the screen', async ({ page, agent }) => {
     await page.setViewportSize({ width: 800, height: 600 });
     const show = page.getByRole('button', { name: 'Show sessions' });
@@ -95,6 +117,36 @@ test.describe('the shell', () => {
 
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 320, height: 680 }, isMobile: true, hasTouch: true });
+
+  test('the top bar shows the brand on home and an arrow back to it elsewhere', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    const nav = page.getByRole('navigation', { name: 'Mission Control' });
+    const show = nav.getByRole('button', { name: 'Show sessions' });
+    await expect(nav.getByRole('link', { name: 'Mission Control' })).toBeVisible();
+    // A session replaces the brand with the way home. The drawer opens the
+    // rail each time: on a phone the rail is behind it.
+    await show.tap();
+    const other = await openSeededSession(page, agent, {
+      title: 'Refactor transcript rendering',
+    });
+    await show.tap();
+    await openSeededSession(page, agent);
+    await expect(nav.getByRole('link', { name: 'Mission Control' })).toHaveCount(0);
+    const home = nav.getByRole('link', { name: 'Home' });
+    await expect(home).toBeVisible();
+    // A session waiting on this browser marks the Sessions button.
+    const toggle = nav.getByRole('button', { name: 'Show sessions' });
+    await expect(toggle.locator('.dot')).toHaveCount(0);
+    agent.push(other.sessionId, { sessionUpdate: 'state_update', state: 'requires_action' });
+    await expect(toggle.locator('.dot')).toHaveCount(1);
+    await home.click();
+    await expect(page.locator('app-landing-page')).toBeVisible();
+    await settled(page, agent);
+  });
 
   test('picking a session closes the drawer and leaves the composer usable', async ({
     page,
