@@ -10,7 +10,14 @@
  * The last complete transcript stays on screen during recovery. The rail
  * shows automatic reconnects; the session only shows a banner on failure.
  */
-import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  DestroyRef,
+  effect,
+  inject,
+} from '@angular/core';
 import { BreakpointObserver } from '@angular/cdk/layout';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -156,6 +163,8 @@ export class SessionPage {
   });
 
   constructor() {
+    // Session-to-session navigation reuses this page and releases in open().
+    inject(DestroyRef).onDestroy(() => this.sessionStore.release());
     effect(() => {
       const params = this.params();
       const connectionId = params.get('connectionId');

@@ -172,8 +172,8 @@ test.describe('settings and persistence', () => {
   }) => {
     await seed(page, agent, {
       connections: [
-        { profile: 'v2', name: 'primary' },
-        { profile: 'v1', name: 'legacy' },
+        { profile: 'v2', name: 'primary', hostAlias: 'primary-host' },
+        { profile: 'v1', name: 'legacy', hostAlias: 'legacy-host' },
       ],
     });
     await page.goto('/');

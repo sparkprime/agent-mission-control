@@ -22,9 +22,9 @@
 import { computed, Injectable, signal } from '@angular/core';
 
 export interface RailState {
-  /** Expanded connection ids. */
-  connections: Record<string, boolean>;
-  /** `${connectionId}\u0000${cwd}` → folder or project expanded (see `projectKey`). */
+  /** Expanded host aliases. */
+  hosts: Record<string, boolean>;
+  /** `${hostAlias}\u0000${cwd}` → host folder or project expanded (see `hostProjectKey`). */
   projects: Record<string, boolean>;
   /** `${connectionId}\u0000${parentSessionId}` → subagent children expanded. */
   subagents: Record<string, boolean>;
@@ -121,7 +121,7 @@ export class TabStore {
 function freshTabDoc(): TabDoc {
   return {
     version: TAB_VERSION,
-    rail: { connections: {}, projects: {}, subagents: {} },
+    rail: { hosts: {}, projects: {}, subagents: {} },
     railVisible: true,
     railWidth: RAIL_DEFAULT_WIDTH,
     expansions: {},
@@ -134,7 +134,7 @@ function normalizeTabDoc(raw: Record<string, unknown>): TabDoc {
   return {
     version: TAB_VERSION,
     rail: {
-      connections: booleanMap(rail.connections),
+      hosts: booleanMap(rail.hosts),
       projects: booleanMap(rail.projects),
       subagents: booleanMap(rail.subagents),
     },

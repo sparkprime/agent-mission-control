@@ -16,7 +16,13 @@ export class ConnectionDialog {
   }
 
   get urlField(): Locator {
-    return this.root.getByLabel('URL');
+    // Anchored: the URL field's label swallows its warning/error hint, while
+    // Host alias's hint mentions "URL" mid-sentence.
+    return this.root.getByRole('textbox', { name: /^URL\b/ });
+  }
+
+  get hostAliasField(): Locator {
+    return this.root.getByLabel(/^Host alias/);
   }
 
   get save(): Locator {

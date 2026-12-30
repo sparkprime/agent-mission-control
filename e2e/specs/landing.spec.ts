@@ -28,6 +28,46 @@ test.describe('the home page', () => {
     expect(agent.log.count('session/new', mark)).toBe(0);
   });
 
+  test('on a phone, long session titles wrap above the connection, directory, and age', async ({
+    page,
+    agent,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    const title = 'Group connections by host and merge their recent project directories';
+    const directory = 'project-with-a-long-directory-name';
+    agent.addSessions('v2', [{ cwd: '/work/' + directory, title, minutesAgo: 7 }]);
+    await seed(page, agent, {
+      connections: [{ profile: 'v2', name: 'Test workspace', hostAlias: 'devbox.example' }],
+    });
+    await page.goto('/');
+
+    const home = new LandingPage(page);
+    const row = home.recent.filter({ hasText: title });
+    const heading = row.getByText(title, { exact: true });
+    const details = row.locator('.entry-meta');
+    await expect(details).toHaveText(
+      new RegExp(String.raw`^\s*Test workspace · ${directory}\s*·\s*\d+m\s*$`),
+    );
+    const titleLines = await heading.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length;
+    });
+    expect(titleLines).toBeGreaterThan(1);
+    const [titleBox, detailsBox] = await Promise.all([
+      heading.boundingBox(),
+      details.boundingBox(),
+    ]);
+    expect(detailsBox!.y).toBeGreaterThanOrEqual(titleBox!.y + titleBox!.height);
+    expect(detailsBox!.x).toBe(titleBox!.x);
+    expect(detailsBox!.x + detailsBox!.width).toBeLessThanOrEqual(360);
+
+    const shortcut = home.startIn.filter({ hasText: directory });
+    await expect(shortcut).toContainText(/Test workspace\s*·\s*\d+m/);
+    await expect(shortcut).not.toContainText('devbox.example');
+    await settled(page, agent);
+  });
+
   test('a session that needs input heads the page, whatever this tab shows', async ({
     page,
     agent,
@@ -70,7 +110,7 @@ test.describe('the home page', () => {
     await page.goto('/');
     const home = new LandingPage(page);
     const amc = home.startIn.filter({ hasText: 'agent-mission-control' }).first();
-    await expect(amc).toBeVisible();
+    await expect(amc).toContainText('fake-v2');
     const mark = agent.log.mark();
     await amc.click();
     const session = new SessionPage(page);
@@ -80,7 +120,7 @@ test.describe('the home page', () => {
     expect(agent.log.count('session/new', mark)).toBe(1);
   });
 
-  test('a connection with no sessions points at its directories', async ({ page, agent }) => {
+  test('a connection with no sessions can start one from the rail', async ({ page, agent }) => {
     await seed(page, agent);
     agent.faults.respond('session/list', { sessions: [], nextCursor: null });
     await page.goto('/');
@@ -88,9 +128,10 @@ test.describe('the home page', () => {
     await expect(home.recent).toHaveCount(0);
     await expect(home.startIn).toHaveCount(0);
     await expect(home.root).toContainText('No sessions yet');
-    await expect(home.connections).toHaveCount(1);
-    await home.connections.first().click();
-    await expect(page).toHaveURL(/\/c\/c-e2e-1$/);
+    const conn = new Rail(page).connection('fake-v2');
+    await conn.nameLabel.click();
+    await expect(conn.newSessionInButton).toBeVisible();
+    await expect(page).toHaveURL('/');
     await settled(page, agent);
   });
 });

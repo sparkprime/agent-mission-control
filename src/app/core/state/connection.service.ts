@@ -9,8 +9,9 @@
  * those only through it, and the rail's per-tab expansion reaches the tab
  * document (`tab-store.ts`) through it.
  */
-import { inject, Injectable, signal, type Signal } from '@angular/core';
-import { projectKey } from './project-index';
+import { computed, inject, Injectable, signal, type Signal } from '@angular/core';
+import { buildHostGroups, effectiveHostAlias, hostProjectKey, type HostGroup } from './host-groups';
+import { normalizeCwd } from './project-index';
 import { ConnectionRuntime, type ConnectionHost } from './connection-runtime';
 import {
   PersistenceStore,
@@ -44,6 +45,13 @@ export class ConnectionService implements ConnectionHost {
   private readonly runtimesInternal = signal<ConnectionRuntime[]>([]);
   /** Runtimes in the user's order. */
   readonly runtimes: Signal<ConnectionRuntime[]> = this.runtimesInternal;
+  /** Connections grouped by effective host alias, with merged folder trees. */
+  readonly hosts: Signal<HostGroup[]> = computed(() => buildHostGroups(this.runtimesInternal()));
+  /**
+   * Host projects whose rail rows are fully shown rather than previewed, keyed
+   * by `hostProjectKey`. In memory so collapsing or reloading returns to the preview.
+   */
+  private readonly fullyShownHostProjects = signal<ReadonlySet<string>>(new Set());
 
   constructor() {
     this.reconcile(this.persistence.doc());
@@ -130,6 +138,7 @@ export class ConnectionService implements ConnectionHost {
     id: string;
     name: string;
     url: string;
+    hostAlias: string;
     enabled: boolean;
     order: number;
     backend: BackendType;
@@ -157,6 +166,7 @@ export class ConnectionService implements ConnectionHost {
     const config = {
       name: input.name.trim() || input.url.trim(),
       url: input.url.trim(),
+      hostAlias: input.hostAlias.trim(),
       enabled: input.enabled,
       order: input.order,
       backend: input.backend,
@@ -421,32 +431,84 @@ export class ConnectionService implements ConnectionHost {
 
   // -- rail state (per tab) ---------------------------------------------------
 
-  isConnectionExpanded(id: string): boolean {
-    return this.tab.rail().connections[id] === true;
+  isHostExpanded(alias: string): boolean {
+    return this.tab.rail().hosts[alias] === true;
   }
 
-  setRailConnectionExpanded(id: string, expanded: boolean): void {
+  /** Expand a host row without triggering connect attempts (used for failure reveals and opens). */
+  revealHost(alias: string): void {
+    if (this.tab.rail().hosts[alias] === true) return;
     this.tab.updateRail({
-      connections: { ...this.tab.rail().connections, [id]: expanded },
+      hosts: { ...this.tab.rail().hosts, [alias]: true },
     });
   }
 
-  isProjectExpanded(connectionId: string, cwd: string): boolean {
-    return this.tab.rail().projects[projectKey(connectionId, cwd)] === true;
+  /** Expand or collapse a host row; expanding starts and refreshes its enabled connections. */
+  setHostExpanded(alias: string, expanded: boolean): void {
+    this.tab.updateRail({
+      hosts: { ...this.tab.rail().hosts, [alias]: expanded },
+    });
+    if (!expanded) return;
+    for (const runtime of this.runtimesInternal()) {
+      if (effectiveHostAlias(runtime.config) !== alias) continue;
+      if (runtime.status() === 'disabled') continue;
+      void runtime
+        .ensureReady()
+        .then(() => runtime.refresh())
+        .catch(() => {});
+    }
   }
 
-  setProjectExpanded(connectionId: string, cwd: string, expanded: boolean): void {
-    this.setProjectPathExpanded(connectionId, [cwd], expanded);
+  isHostProjectExpanded(hostAlias: string, cwd: string): boolean {
+    return this.tab.rail().projects[hostProjectKey(hostAlias, cwd)] === true;
+  }
+
+  setHostProjectExpanded(hostAlias: string, cwd: string, expanded: boolean): void {
+    this.setHostProjectPathExpanded(hostAlias, [cwd], expanded);
   }
 
   /** Update the directories represented by a compact row or a reveal in one tab write. */
-  setProjectPathExpanded(connectionId: string, paths: readonly string[], expanded: boolean): void {
+  setHostProjectPathExpanded(hostAlias: string, paths: readonly string[], expanded: boolean): void {
     const projects = this.tab.rail().projects;
-    const keys = paths.map((cwd) => projectKey(connectionId, cwd));
+    const keys = paths.map((cwd) => hostProjectKey(hostAlias, cwd));
+    if (!expanded) {
+      const fullyShown = this.fullyShownHostProjects();
+      if (keys.some((key) => fullyShown.has(key))) {
+        const nextShown = new Set(fullyShown);
+        for (const key of keys) nextShown.delete(key);
+        this.fullyShownHostProjects.set(nextShown);
+      }
+    }
     if (keys.every((key) => (projects[key] === true) === expanded)) return;
     const next = { ...projects };
     for (const key of keys) next[key] = expanded;
     this.tab.updateRail({ projects: next });
+  }
+
+  isHostProjectFullyShown(hostAlias: string, cwd: string): boolean {
+    return this.fullyShownHostProjects().has(hostProjectKey(hostAlias, cwd));
+  }
+
+  setHostProjectFullyShown(hostAlias: string, cwd: string, shown: boolean): void {
+    const key = hostProjectKey(hostAlias, cwd);
+    const next = new Set(this.fullyShownHostProjects());
+    if (shown === next.has(key)) return;
+    if (shown) next.add(key);
+    else next.delete(key);
+    this.fullyShownHostProjects.set(next);
+  }
+
+  /** Ask ready (or already-matching) connections on a host to refresh one directory's sessions. */
+  loadHostProjectSessions(hostAlias: string, cwd: string): void {
+    const normalized = normalizeCwd(cwd);
+    for (const runtime of this.runtimesInternal()) {
+      if (effectiveHostAlias(runtime.config) !== hostAlias) continue;
+      if (runtime.status() === 'disabled') continue;
+      const hasProject = runtime.projects().some((p) => p.cwd === normalized);
+      if (runtime.status() === 'ready' || hasProject) {
+        void runtime.loadProjectSessions(cwd);
+      }
+    }
   }
 
   /** A parent session's subagent children are collapsed until expanded here. */

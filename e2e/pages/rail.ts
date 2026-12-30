@@ -22,15 +22,17 @@ export class RailConnection {
     return this.row.locator('xpath=ancestor::section[contains(@class,"conn")][1]');
   }
 
-  /** The row's expand/collapse chevron (the connection name links away). */
+  /** The connection row’s expand/collapse button. */
   get expandButton(): Locator {
-    return this.row.locator('button.chevron');
+    return this.row.locator('button.connection-toggle');
   }
 
   /**
    * Expand the connection row (idempotent: a seeded-expanded row stays
-   * open) and then every folder row beneath it, so a project row anywhere
-   * in the hierarchy is reachable. Folder rows appear with the listing, so
+   * open) and then every folder row beneath it, so every project row
+   * directly under a folder is reachable; a project nested under another
+   * project waits behind that project's own chevron, so expand the parent
+   * first. Folder rows appear with the listing, so
    * while it loads the loop waits on the "Loading sessions" row instead of
    * concluding the tree is open.
    */
@@ -46,12 +48,12 @@ export class RailConnection {
     // click waits for the row's state to flip before the next, so a slow
     // re-render cannot make the loop click one row twice, and everything is
     // bounded, so a stuck row fails fast instead of hanging the test.
-    const rows = this.section.locator('button.folder-toggle, div.proj-row');
+    const rows = this.section.locator('button.folder-row, div.proj-row');
     const loading = this.section.getByText('Loading sessions');
     const deadline = Date.now() + 15_000;
     let sawLoading = false;
     while (Date.now() < deadline) {
-      const collapsed = this.section.locator('button.folder-toggle[aria-expanded="false"]');
+      const collapsed = this.section.locator('button.folder-row[aria-expanded="false"]');
       if ((await collapsed.count()) > 0) {
         const toggle = collapsed.first();
         await toggle.click({ timeout: 2_000 }).catch(() => {});
@@ -69,12 +71,12 @@ export class RailConnection {
 
   /** A folder row by its label, as the rail shows it (a compact chain shows its whole path). */
   folderRow(label: string): Locator {
-    return this.section.locator('div.folder-row').filter({ hasText: label }).first();
+    return this.section.locator('button.folder-row').filter({ hasText: label }).first();
   }
 
-  /** The connection-name link: opens the browse pane, never a new session. */
-  get nameLink(): Locator {
-    return this.row.locator('a.conn-name');
+  /** The visible name inside the connection toggle. */
+  get nameLabel(): Locator {
+    return this.row.locator('.conn-name');
   }
 
   get statusText(): Locator {
@@ -140,8 +142,7 @@ export class RailProject {
 
   /** Expand the project node (idempotent: an open project stays open). */
   async expand(): Promise<void> {
-    const label = await this.expandButton.getAttribute('aria-label');
-    if (label === 'Collapse project') return;
+    if ((await this.expandButton.getAttribute('aria-expanded')) === 'true') return;
     await this.expandButton.click();
   }
 
@@ -197,8 +198,8 @@ export class RailProject {
     return this.node.getByRole('link', { name: 'New session in this project' });
   }
 
-  get labelLink(): Locator {
-    return this.node.locator('a.proj-label');
+  get labelText(): Locator {
+    return this.node.locator('.proj-label');
   }
 }
 

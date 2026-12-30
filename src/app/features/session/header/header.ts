@@ -40,12 +40,8 @@
  * session in this project and middle-click or ctrl-click opens that
  * creation in a new tab.
  *
- * **On a phone** the head is one row: the shell bar above it carries the
- * navigation, so this row keeps the title, the state (its icon and colour;
- * the label reads to assistive tech and tooltips), the transcript's
- * collapse/expand tools, the actions menu and the "+". The prompt-to-prompt
- * jumps, the context meter and the cost label stay off it — keyboard and
- * tooltip affordances both.
+ * **On a phone** the title, actions menu and new-session link share the first
+ * row. The second pairs the activity label with the transcript controls.
  */
 import { Location, NgTemplateOutlet } from '@angular/common';
 import {
@@ -133,23 +129,6 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
       @if (costLabel()) {
         <span class="cost-label mono" [title]="costTitle()">{{ costLabel() }}</span>
       }
-      <span class="pill" [class]="pillClass()" [title]="pillTitle()" aria-live="polite">
-        @switch (pillClass()) {
-          @case ('run') {
-            <span class="spinner"></span>
-          }
-          @case ('action') {
-            <app-icon name="warning" [size]="12" />
-          }
-          @case ('disc') {
-            <app-icon name="plug" [size]="12" />
-          }
-          @default {
-            <app-icon name="check" [size]="12" />
-          }
-        }
-        <span class="pill-label">{{ pillLabel() }}</span>
-      </span>
       <button type="button" class="icon-btn" aria-label="Session actions" (click)="menu($event)">
         <app-icon name="more" [size]="16" />
       </button>
@@ -161,9 +140,28 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
       >
         <app-icon name="plus" [size]="16" />
       </a>
-      @if (transcriptControls(); as controls) {
-        <div class="header-tools"><ng-container [ngTemplateOutlet]="controls" /></div>
-      }
+      <div class="header-status">
+        <span class="pill" [class]="pillClass()" [title]="pillTitle()" aria-live="polite">
+          @switch (pillClass()) {
+            @case ('run') {
+              <span class="spinner"></span>
+            }
+            @case ('action') {
+              <app-icon name="warning" [size]="12" />
+            }
+            @case ('disc') {
+              <app-icon name="plug" [size]="12" />
+            }
+            @default {
+              <app-icon name="check" [size]="12" />
+            }
+          }
+          <span class="pill-label">{{ pillLabel() }}</span>
+        </span>
+        @if (transcriptControls(); as controls) {
+          <div class="header-tools"><ng-container [ngTemplateOutlet]="controls" /></div>
+        }
+      </div>
     </div>
   `,
   styles: `
@@ -179,6 +177,14 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
       gap: var(--pad-md);
       padding: 6px var(--pad-lg) 6px var(--head-inset, var(--pad-xl));
       min-height: 48px;
+    }
+    .header-status {
+      display: contents;
+    }
+    @media (width > 600px) {
+      .head > .icon-btn {
+        order: 1;
+      }
     }
     .crumbs {
       color: var(--text-faint);
@@ -287,17 +293,12 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
       background: var(--bg-sunk);
       overflow: hidden;
     }
-    /* On a phone the head is one row: the shell bar above carries the
-       navigation, so this row is the session — title, state, meter, and the
-       tools that fit. Prompt-to-prompt jumps and the cost label stay off it
-       (keyboard affordances and tooltip material), and the state's icon and
-       colour carry its label visually; an inline error wraps beneath. */
     @media (width <= 600px) {
       .head {
         column-gap: 6px;
         row-gap: 0;
         flex-wrap: wrap;
-        padding: 0 var(--pad-sm) 4px;
+        padding: 0 var(--pad-md) 4px;
       }
       .crumbs {
         flex: 1 1 0;
@@ -319,24 +320,25 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
         width: auto;
         font-size: 16px;
       }
-      /* The meter and its cost are tooltip material, which a touch screen
-         does not show; the state's icon and colour carry the pill. */
       .chip.sub,
       .usage,
       .cost-label {
         display: none;
       }
-      .pill,
+      .header-status {
+        display: flex;
+        flex: 0 0 100%;
+        align-items: center;
+        gap: 6px;
+      }
+      .pill {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
       .header-tools {
         flex: none;
-      }
-      .pill-label {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
+        margin-inline-start: auto;
       }
       .inline-error {
         order: 2;
@@ -646,13 +648,11 @@ export class SessionHeader {
           if (!confirm(question)) return;
           const api = open.connection.sessionApi();
           if (!api) return;
+          const sessionUrl = this.router.url;
           void api.remove(open.sessionId).then(() => {
             open.connection.removeLocalSession(open.sessionId);
             this.sessionStore.deletedOnAgent(open.connection.id, open.sessionId);
-            // This view is the deleted session's own: the project it ran in
-            // replaces a URL that addresses a session the agent no longer
-            // has.
-            void this.router.navigate(['/c', open.connection.id, 'd', open.cwd]);
+            if (this.router.url === sessionUrl) void this.router.navigate(['/']);
             void this.connections.get(open.connection.id)?.refresh();
           });
         },

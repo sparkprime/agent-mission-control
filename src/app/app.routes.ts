@@ -15,8 +15,6 @@ import { Routes } from '@angular/router';
  * The route puts a local directory into browser history and any link the
  * user copies. See `docs/decisions/session-url-identity.md`.
  *
- * - `/c/:connectionId` and `/c/:connectionId/d/:cwd` are the browse pane:
- *   navigating to a name that is not a session never creates one.
  * - `/c/:connectionId/d/:cwd/new` is the one route that creates a session,
  *   then redirects to it.
  * - Anything unknown redirects to `/`.
@@ -37,14 +35,6 @@ export const routes: Routes = [
     path: 'c/:connectionId/d/:cwd/new',
     loadComponent: () =>
       import('./features/session/new-session.page').then((m) => m.NewSessionPage),
-  },
-  {
-    path: 'c/:connectionId',
-    loadComponent: () => import('./features/browse/browse.page').then((m) => m.BrowsePage),
-  },
-  {
-    path: 'c/:connectionId/d/:cwd',
-    loadComponent: () => import('./features/browse/browse.page').then((m) => m.BrowsePage),
   },
   {
     path: 'connections',

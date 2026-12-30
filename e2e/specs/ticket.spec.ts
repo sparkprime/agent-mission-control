@@ -141,7 +141,9 @@ test.describe('ticket exchange', () => {
     await expect(conn.errorPane).toContainText('Wrong username or password (401)');
     expect(await sawProjectRow()).toBe(false);
 
-    // The row click retries through the expand path; same rule.
+    // Reopening the row retries through the expand path; same rule.
+    await conn.expandButton.click();
+    await expect(conn.errorPane).toBeHidden();
     await armObserver();
     await conn.expandButton.click();
     await expect.poll(() => agent.tickets.attempts()).toBe(4);

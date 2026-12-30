@@ -93,6 +93,8 @@ export interface PersistedConnection {
   id: string;
   name: string;
   url: string;
+  /** Optional filesystem alias overriding the URL's hostname for rail host grouping; '' uses the default. */
+  hostAlias: string;
   enabled: boolean;
   order: number;
   backend: BackendType;
@@ -223,7 +225,7 @@ export interface PersistedDoc {
 }
 
 const STORAGE_KEY = 'agent-mission-control:v1';
-const CURRENT_VERSION = 12;
+const CURRENT_VERSION = 13;
 
 function defaultPreferences(): DisplayPreferences {
   return {
@@ -313,6 +315,9 @@ const migrations: Record<number, (doc: Record<string, unknown>) => Record<string
     delete prefs.projectLayout;
     return { ...doc, version: 12, prefs };
   },
+  // v12 → v13: connections gain an optional host alias override.
+  // `normalizeDoc` fills it in with '' (default from URL hostname).
+  12: (doc) => ({ ...doc, version: 13 }),
 };
 
 /** What a `mutate` returns from its function when the change cannot apply. */
@@ -503,6 +508,7 @@ function normalizeDoc(raw: Record<string, unknown>): PersistedDoc {
             id: o.id,
             name: typeof o.name === 'string' ? o.name : o.url,
             url: o.url,
+            hostAlias: typeof o.hostAlias === 'string' ? o.hostAlias.trim() : '',
             enabled: o.enabled !== false,
             order: typeof o.order === 'number' ? o.order : 0,
             backend: o.backend === 'ticket' ? 'ticket' : 'standard',

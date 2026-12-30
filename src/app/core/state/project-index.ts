@@ -41,10 +41,6 @@ interface RailSession {
   children: SessionSummary[];
 }
 
-export function projectKey(connectionId: string, cwd: string): string {
-  return `${connectionId}\u0000${normalizeCwd(cwd)}`;
-}
-
 /** The grouping key for a `cwd`: trimmed, without a trailing separator. */
 export function normalizeCwd(cwd: string): string {
   const trimmed = cwd.trim();

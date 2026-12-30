@@ -720,7 +720,7 @@ test.describe('connections', () => {
     await expect(connections.card('renamed agent').statusBadge).toHaveText(/ready/);
     await expect(connections.card('fake-v2').root).toHaveCount(0);
     const rail = new Rail(page);
-    await expect(rail.connection('renamed agent').nameLink).toHaveText('renamed agent');
+    await expect(rail.connection('renamed agent').statusText).toContainText('renamed agent');
     await expect(rail.connection('fake-v2').row).toHaveCount(0);
     await settled(page, agent);
   });

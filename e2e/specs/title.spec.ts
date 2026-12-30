@@ -3,7 +3,6 @@ import type { Page } from '@playwright/test';
 import { seed } from '../support/seed';
 import { openSeededSession } from '../pages/flows';
 import { SessionPage } from '../pages/session';
-import { Rail } from '../pages/rail';
 
 /**
  * The document title: the leaf of what the screen shows — session title,
@@ -34,18 +33,15 @@ test.describe('the document title', () => {
     await settled(page, agent);
   });
 
-  test('browse panes lead with the project folder, then the connection name', async ({
-    page,
-    agent,
-    allow,
-  }) => {
+  test('connection and project bookmarks land on Home', async ({ page, agent, allow }) => {
     await seed(page, agent);
-    await page.goto('/c/c-e2e-1/d/' + encodeURIComponent('/home/user/agent-mission-control'));
-    await expect.poll(() => title(page)).toBe('agent-mission-control — Mission Control');
-
-    const conn = new Rail(page).connection('fake-v2');
-    await conn.nameLink.click();
-    await expect.poll(() => title(page)).toBe('fake-v2 — Mission Control');
+    for (const path of ['/c/c-e2e-1', '/c/c-e2e-1/d/' + encodeURIComponent('/home/user/notes')]) {
+      allow.socketClose();
+      await page.goto(path);
+      await expect(page).toHaveURL('/');
+      await expect(page.locator('app-landing-page')).toBeVisible();
+      await expect.poll(() => title(page)).toBe('Mission Control');
+    }
 
     // The static screens name the page; the rail has no link to Connections.
     allow.socketClose();

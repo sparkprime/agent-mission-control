@@ -58,7 +58,10 @@ export class NewSessionPage {
     if (!connectionId || !cwd) return;
     void this.sessionStore.startNew(connectionId, cwd).then((sessionId) => {
       if (sessionId) {
-        void this.router.navigate(['/c', connectionId, 'd', cwd, 's', sessionId]);
+        // Back returns to the page that started the session, not the creation route.
+        void this.router.navigate(['/c', connectionId, 'd', cwd, 's', sessionId], {
+          replaceUrl: true,
+        });
       } else {
         this.error.set(this.sessionStore.openError() ?? { title: 'Could not create the session' });
       }

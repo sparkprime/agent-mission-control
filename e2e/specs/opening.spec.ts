@@ -137,7 +137,7 @@ test.describe('opening a session', () => {
     const conn = rail.connection('fake-v2');
     await conn.expand();
     const project = conn.project('notes');
-    await expect(project.expandButton).toHaveAccessibleName('Expand project');
+    await expect(project.expandButton).toHaveAttribute('aria-expanded', 'false');
     const mark = agent.log.mark();
     await project.newSessionLink.click();
     const session = new SessionPage(page);

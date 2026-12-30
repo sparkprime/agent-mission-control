@@ -1,12 +1,12 @@
 # connections
 
-The manager for connection configs (name, URL, enabled, order), which are the only agent-related thing the browser stores. It is the Connections section of the Settings page (`ConnectionManager`), listing the configs with live status and offering add, edit, enable/disable, reorder and remove.
+The manager for connection configs (name, URL, optional host alias override, enabled, order), which are the only agent-related thing the browser stores. Each card displays its effective host alias — the trimmed override when set, otherwise the WebSocket URL's hostname. It is the Connections section of the Settings page (`ConnectionManager`), listing the configs with live status and offering add, edit, enable/disable, reorder and remove.
 
 The rail's connection menu Edit… deep-links here with the connection's id as the URL fragment; the manager opens that connection's edit dialog, scrolls to the section, and consumes the fragment so the URL shows what the screen shows.
 
 ## Statuses
 
-Each card shows a status dot and a label for the `ConnectionRuntime` status: disabled, idle (never opened), connecting, initializing, ready, authentication required, error, reconnecting. The vocabulary is core's; this page, the rail and the browse pane only present it.
+Each card shows a status dot and a label for the `ConnectionRuntime` status: disabled, idle (never opened), connecting, initializing, ready, authentication required, error, reconnecting. The vocabulary is core's; this page and the rail present it.
 
 ## Test
 
@@ -16,7 +16,7 @@ The result is a capability matrix. It is the app's primary diagnostic when a new
 
 ## Authentication
 
-There is no login flow. If connecting fails with an authentication error from an agent that advertises auth methods, the connection shows the "authentication required" status and the rail and browse pane point here, but this page can only show the advertised methods: a labelled "Advertised authentication methods" list at the bottom of a Test result, one row per method with its type — the spec allows several. The list is information only — the agent authenticates itself; methods that need a terminal, such as opencode's `auth login`, run on the agent's host.
+There is no login flow. If connecting fails with an authentication error from an agent that advertises auth methods, the connection shows the "authentication required" status and the rail points here, but this page can only show the advertised methods: a labelled "Advertised authentication methods" list at the bottom of a Test result, one row per method with its type — the spec allows several. The list is information only — the agent authenticates itself; methods that need a terminal, such as opencode's `auth login`, run on the agent's host.
 
 ### Backend types
 

@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { ActivatedRoute, Router } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ConnectionService } from '../../core/state/connection.service';
+import { effectiveHostAlias, enabledHostRuntimes } from '../../core/state/host-groups';
 import { SessionStore } from '../../core/state/session.store';
 import { A11yModule } from '@angular/cdk/a11y';
 import { Icon } from '../../ui/icon';
@@ -28,13 +29,29 @@ import { Icon } from '../../ui/icon';
       <div class="dialog-head">
         <app-icon name="folder" [size]="15" />
         <span class="dialog-title" id="new-session-title">
-          New session on {{ connection()?.config.name ?? '…' }}
+          New session on {{ hostAlias() || '…' }}
         </span>
         <button type="button" class="icon-btn" (click)="close()" aria-label="Close">
           <app-icon name="x" [size]="14" />
         </button>
       </div>
       <div class="dialog-body">
+        @if (hostConnections().length > 1) {
+          <label class="field">
+            <span class="label-text" id="connection-label">Connection</span>
+            <select
+              class="input"
+              aria-labelledby="connection-label"
+              (change)="selectedId.set($any($event.target).value)"
+            >
+              @for (rt of hostConnections(); track rt.id) {
+                <option [value]="rt.id" [selected]="rt.id === connection()?.id">
+                  {{ rt.config.name }}
+                </option>
+              }
+            </select>
+          </label>
+        }
         <label class="field">
           <span class="label-text" id="working-directory-label">
             Working directory on the agent's host
@@ -49,8 +66,8 @@ import { Icon } from '../../ui/icon';
             cdkFocusInitial
           />
           <span class="hint" id="working-directory-hint">
-            Enter an absolute path. If this directory already has sessions on this connection, the
-            new session joins them in the sidebar.
+            Enter an absolute path. If this directory already has sessions on this host, the new
+            session joins them in the sidebar.
           </span>
           @if (error(); as err) {
             <span class="hint danger-text">{{ err }}</span>
@@ -135,17 +152,44 @@ export class AddProjectPage {
   readonly path = signal('');
   readonly error = signal<string | null>(null);
   readonly creating = signal(false);
+  readonly selectedId = signal<string | null>(null);
 
-  readonly connection = computed(() => {
+  private readonly routeConnection = computed(() => {
     const id = this.params().get('connectionId');
     return id ? this.connections.get(id) : undefined;
   });
 
-  /** Known working directories, with this connection's paths first. */
+  readonly hostAlias = computed(() => {
+    const rt = this.routeConnection();
+    return rt ? effectiveHostAlias(rt.config) : '';
+  });
+
+  readonly hostConnections = computed(() => {
+    const alias = this.hostAlias();
+    if (!alias) return [];
+    return enabledHostRuntimes(
+      this.connections.runtimes().filter((rt) => effectiveHostAlias(rt.config) === alias),
+    );
+  });
+
+  readonly connection = computed(() => {
+    const chosen = this.selectedId();
+    if (chosen) {
+      const match = this.hostConnections().find((rt) => rt.id === chosen);
+      if (match) return match;
+    }
+    return this.routeConnection();
+  });
+
+  /** Known working directories on this host, with the selected connection's paths first. */
   readonly suggestions = computed(() => {
+    const alias = this.hostAlias();
+    if (!alias) return [];
     const current = this.connection();
-    const runtimes = this.connections.runtimes().filter((runtime) => runtime !== current);
-    if (current) runtimes.unshift(current);
+    const runtimes = this.connections
+      .runtimes()
+      .filter((runtime) => effectiveHostAlias(runtime.config) === alias && runtime !== current);
+    if (current && effectiveHostAlias(current.config) === alias) runtimes.unshift(current);
     const seen = new Set<string>();
     for (const runtime of runtimes) {
       for (const session of runtime.sessions()) {
@@ -157,7 +201,10 @@ export class AddProjectPage {
 
   valid(): boolean {
     const value = this.path().trim();
-    return value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\');
+    return (
+      !!this.connection() &&
+      (value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\'))
+    );
   }
 
   close(): void {

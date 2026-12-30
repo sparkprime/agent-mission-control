@@ -4,7 +4,7 @@ import { Rail } from '../pages/rail';
 import { AddProjectDialog } from '../pages/add-project';
 import { SessionPage } from '../pages/session';
 import { openSeededSession } from '../pages/flows';
-import { BrowsePage } from '../pages/browse';
+import { LandingPage } from '../pages/landing';
 import { menu } from '../pages/menu';
 
 /**
@@ -21,12 +21,21 @@ test.describe('rail and projects', () => {
     await conn.expand();
     // The seeded directories share '/home/user', which shows as one row.
     await expect(conn.folderRow('/home/user')).toBeVisible();
-    // Sibling directories sort by name, and a project nested under another
-    // sits beside its parent, always visible.
+    // Sibling directories sort by name, and 'ui' nests under
+    // 'agent-mission-control': its row waits behind the parent's chevron,
+    // like every directory's children wait behind their row.
     await expect(conn.project('agent-mission-control').node).toBeVisible();
     await expect(conn.project('notes').node).toBeVisible();
-    const labels = await conn.section.locator('div.proj-row a.proj-label').allInnerTexts();
-    expect(labels).toEqual(['agent-mission-control', 'ui', 'notes']);
+    const labels = await conn.section.locator('div.proj-row .proj-label').allInnerTexts();
+    expect(labels).toEqual(['agent-mission-control', 'notes']);
+    // The parent's chevron carries the whole branch: the nested project
+    // appears beside it, above its own sessions.
+    await conn.project('agent-mission-control').expand();
+    await expect(conn.section.locator('div.proj-row .proj-label')).toHaveText([
+      'agent-mission-control',
+      'ui',
+      'notes',
+    ]);
   });
 
   test('the folder tree is the one layout, compact and independent on each connection', async ({
@@ -41,10 +50,10 @@ test.describe('rail and projects', () => {
       { cwd: cwd + '/alpha', title: 'Alpha status' },
     ]);
     agent.addSessions('v1', [{ cwd, title: 'Other tools status' }]);
-    const [primary] = await seed(page, agent, {
+    await seed(page, agent, {
       connections: [
-        { profile: 'v2', expanded: true },
-        { profile: 'v1', expanded: true },
+        { profile: 'v2', hostAlias: 'host-a', expanded: true },
+        { profile: 'v1', hostAlias: 'host-b', expanded: true },
       ],
     });
     await page.goto('/');
@@ -59,27 +68,20 @@ test.describe('rail and projects', () => {
     await expect(conn.project('tools').node).toBeHidden();
     await expect(otherFolder).toHaveAttribute('aria-expanded', 'false');
 
-    // The row's name navigates to the directory's page, and the visit
-    // reveals the directory in the rail behind it.
-    await conn.folderRow('/work/team').locator('a.folder-link').click();
-    const browse = new BrowsePage(page);
-    await expect(browse.projectPath).toHaveText('/work/team');
-    await page.goBack();
+    // Clicking the label expands in place, and the same control collapses by keyboard.
+    await folder.getByText('/work/team', { exact: true }).click();
     await expect(conn.project('tools').node).toBeVisible();
-
-    // The chevron collapses and expands, on this connection only.
-    await folder.click();
+    await expect(page).toHaveURL('/');
+    await folder.press('Space');
     await expect(conn.project('tools').node).toBeHidden();
     await folder.click();
     const tools = conn.project('tools');
-    await expect(tools.labelLink).toHaveAttribute(
-      'href',
-      '/c/' + primary.id + '/d/' + encodeURIComponent(cwd),
-    );
-    // Nested projects sit beside their parent; the project's chevron shows
-    // its sessions.
+    await expect(conn.project('alpha').node).toBeHidden();
+    await tools.labelText.click();
+    await expect(page).toHaveURL('/');
+    // Expanded, the nested projects sit beside their parent, above its
+    // own sessions.
     await expect(conn.project('alpha').node).toBeVisible();
-    await tools.expand();
     await expect(tools.sessionRow('Tools status')).toBeVisible();
     await expect(conn.section.locator('.proj-label, .session-title')).toHaveText([
       'tools',
@@ -97,9 +99,10 @@ test.describe('rail and projects', () => {
     await settled(page, agent);
   });
 
-  test('a project deep link reveals folder ancestors once, before listing', async ({
+  test('a session deep link reveals folder ancestors once, before listing', async ({
     page,
     agent,
+    allow,
   }) => {
     const cwd = 'C:\\work\\engine\\src\\repo\\packages\\widget';
     agent.addSessions('v2', [
@@ -109,8 +112,12 @@ test.describe('rail and projects', () => {
       { cwd: 'C:\\work\\engine\\src\\repo', title: 'Repo status' },
       { cwd, title: 'Widget status' },
     ]);
-    const [connection] = await seed(page, agent);
-    await page.goto('/c/' + connection.id + '/d/' + encodeURIComponent(cwd));
+    await seed(page, agent);
+    await page.goto('/');
+    const recent = new LandingPage(page).recent.filter({ hasText: 'Widget status' });
+    const link = await recent.getAttribute('href');
+    allow.socketClose();
+    await page.goto(link!);
 
     const conn = new Rail(page).connection('fake-v2');
     const folder = conn.section.getByRole('button', { name: 'packages', exact: true });
@@ -122,7 +129,6 @@ test.describe('rail and projects', () => {
     const widgetLeft = await widget.node.evaluate((row) => row.getBoundingClientRect().left);
     expect(widgetLeft).toBeGreaterThan(folderLeft);
 
-    await widget.sessionRow('Widget status').click();
     await expect(widget.sessionRow('Widget status')).toHaveAttribute('aria-current', 'page');
     await folder.click();
     await expect(widget.node).toBeHidden();
@@ -164,33 +170,33 @@ test.describe('rail and projects', () => {
     await settled(page, agent);
   });
 
-  test('the directory picker shows this connection first and reuses an existing project', async ({
+  test('the directory picker scopes suggestions to the host and reuses an existing project', async ({
     page,
     agent,
   }) => {
-    const otherPath = '/home/user/elsewhere';
+    const otherHostPath = '/home/user/other-host-only';
     const notesPath = '/home/user/notes';
-    agent.addSessions('v1', [{ cwd: otherPath, title: 'Elsewhere' }]);
+    agent.addSessions('v1', [{ cwd: otherHostPath, title: 'Elsewhere' }]);
     await seed(page, agent, {
       connections: [
-        { profile: 'v1', expanded: true },
-        { profile: 'v2', expanded: true },
+        { profile: 'v1', hostAlias: 'host-other', expanded: true },
+        { profile: 'v2', hostAlias: 'host-main', expanded: true },
       ],
     });
     await page.goto('/');
     const rail = new Rail(page);
-    const otherConn = rail.connection('fake-v1');
+    const otherConn = rail.connection('host-other');
     await otherConn.expand();
-    await expect(otherConn.project('elsewhere').node).toBeVisible();
-    const conn = rail.connection('fake-v2');
+    await expect(otherConn.project('other-host-only').node).toBeVisible();
+    const conn = rail.connection('host-main');
     await conn.expand();
     const notes = conn.project('notes');
     await expect(notes.node).toBeVisible();
 
     await conn.newSessionInButton.click();
     const dialog = new AddProjectDialog(page);
-    await expect(dialog.directorySuggestions).toHaveCount(4);
-    await expect(dialog.directorySuggestions.last()).toHaveText(otherPath);
+    await expect(dialog.directorySuggestions).toHaveCount(3);
+    await expect(dialog.directorySuggestions.filter({ hasText: otherHostPath })).toHaveCount(0);
     await dialog.directorySuggestions.filter({ hasText: notesPath }).click();
     await expect(dialog.pathField).toHaveValue(notesPath);
     await dialog.create.click();
@@ -373,8 +379,10 @@ test.describe('rail and projects', () => {
   test('the open session stays visible outside the preview', async ({ page, agent }) => {
     // Twelve sessions newer than every seed in this project but 'Fix auth
     // bug': the seeded 'Write e2e test for permission prompts' sinks past
-    // the preview's ten rows, and the project still pages (the seeds page
-    // by five), so the rail cannot know a count for the reveal to state.
+    // the preview's ten rows. The connection's refresh ran to the whole
+    // listing's end, so the rail holds every row the agent has: the count
+    // the reveal states is exact, and no pager is offered over rows the
+    // rail already holds.
     agent.addSessions(
       'v2',
       Array.from({ length: 12 }, (_, i) => ({
@@ -390,11 +398,12 @@ test.describe('rail and projects', () => {
     const project = conn.project('agent-mission-control');
     await project.expand();
     await expect(project.rootRows).toHaveCount(10);
-    await expect(project.showAll).toHaveText('Show all sessions');
+    await expect(project.showAll).toHaveText('Show all 17 sessions');
     await project.showAll.click();
     await expect(project.rootRows).toHaveCount(17);
-    // The full view is where the project's own pager belongs.
-    await expect(project.showOlder).toBeVisible();
+    // Nothing more to fetch: the refresh already listed everything, so no
+    // pager appears in the full view.
+    await expect(project.showOlder).toHaveCount(0);
     // Open the oldest seeded session, then collapse the project: the
     // preview returns with the open session's row appended to it.
     await project.sessionRow('Write e2e test for permission prompts').click();
@@ -411,6 +420,140 @@ test.describe('rail and projects', () => {
     await expect(oldest).toBeVisible();
     await expect(oldest).toHaveAttribute('aria-current', 'page');
     await expect(project.rootRows.nth(10)).toContainText('Write e2e test for permission prompts');
+    await settled(page, agent);
+  });
+
+  test('a project the rail has fully listed offers no pager', async ({ page, agent }) => {
+    // Seven sessions in a project of their own — more than the fake's one
+    // page of five, so the project's own listing pages. But the
+    // connection's refresh ran to the whole listing's end, so the rail
+    // already holds all seven, and the expand's first page brings nothing
+    // it has never listed: there is nothing more to fetch, and no button
+    // may claim otherwise.
+    agent.addSessions(
+      'v2',
+      Array.from({ length: 7 }, (_, i) => ({
+        cwd: '/home/user/paged',
+        title: `Paged ${String(i + 1).padStart(2, '0')}`,
+        minutesAgo: i + 1,
+      })),
+    );
+    await seed(page, agent);
+    await page.goto('/');
+    const conn = new Rail(page).connection('fake-v2');
+    await conn.expand();
+    const project = conn.project('paged');
+    await project.expand();
+    await expect(project.rootRows).toHaveCount(7);
+    await expect(project.showAll).toHaveCount(0);
+    await expect(project.showOlder).toHaveCount(0);
+    await settled(page, agent);
+  });
+
+  test('a project with unlisted newer sessions offers its pager directly', async ({
+    page,
+    agent,
+  }) => {
+    // Three sessions the refresh listed, then — once it has settled —
+    // twelve newer ones from another client, which no ACP notification
+    // announces. The expand's first page brings five rows the rail has
+    // never listed, so the listing has moved, and the pager is honestly
+    // offered: more unlisted rows can sit just past that page, and here
+    // they do.
+    agent.addSessions(
+      'v2',
+      Array.from({ length: 3 }, (_, i) => ({
+        cwd: '/home/user/paged',
+        title: `Listed ${String(i + 1).padStart(2, '0')}`,
+        minutesAgo: 21 + i,
+      })),
+    );
+    await seed(page, agent);
+    await page.goto('/');
+    const conn = new Rail(page).connection('fake-v2');
+    await conn.expand();
+    await settled(page, agent);
+    agent.addSessions(
+      'v2',
+      Array.from({ length: 12 }, (_, i) => ({
+        cwd: '/home/user/paged',
+        title: `Unlisted ${String(i + 1).padStart(2, '0')}`,
+        minutesAgo: i + 1,
+      })),
+    );
+    const project = conn.project('paged');
+    await project.expand();
+    // Eight rows — the three listed plus the first page's five unlisted —
+    // and they all fit, so no reveal: the pager is the one affordance.
+    await expect(project.rootRows).toHaveCount(8);
+    await expect(project.showAll).toHaveCount(0);
+    await expect(project.showOlder).toBeVisible();
+    // Paging crosses the preview's ten rows: the full view it enters keeps
+    // every row the page appends listed.
+    await project.showOlder.click();
+    await expect(project.rootRows).toHaveCount(13);
+    await expect(project.showAll).toHaveCount(0);
+    // The last page brings the remaining unlisted pair with the three
+    // listed rows behind them, and the cursor ends: the pager retires.
+    await project.showOlder.click();
+    await expect(project.rootRows).toHaveCount(15);
+    await expect(project.showOlder).toHaveCount(0);
+    await expect(project.showAll).toHaveCount(0);
+    await settled(page, agent);
+  });
+
+  test('a project with unlisted rows past the first page states no count, and the pager reaches them', async ({
+    page,
+    agent,
+  }) => {
+    // Twelve sessions the refresh listed, then — once it has settled — ten
+    // newer unlisted ones. The expand's first page brings five of the ten,
+    // so the listing has moved and rows the rail has never listed can sit
+    // past that page: any count would be a guess, and the reveal states
+    // none. The pager, reached through the reveal, fetches the rest.
+    agent.addSessions(
+      'v2',
+      Array.from({ length: 12 }, (_, i) => ({
+        cwd: '/home/user/paged',
+        title: `Listed ${String(i + 1).padStart(2, '0')}`,
+        minutesAgo: 13 + i,
+      })),
+    );
+    await seed(page, agent);
+    await page.goto('/');
+    const conn = new Rail(page).connection('fake-v2');
+    await conn.expand();
+    await settled(page, agent);
+    agent.addSessions(
+      'v2',
+      Array.from({ length: 10 }, (_, i) => ({
+        cwd: '/home/user/paged',
+        title: `Unlisted ${String(i + 1).padStart(2, '0')}`,
+        minutesAgo: i + 1,
+      })),
+    );
+    const project = conn.project('paged');
+    await project.expand();
+    // Seventeen rows are held, so the preview cuts ten of them — and no
+    // count is stated for the rest.
+    await expect(project.rootRows).toHaveCount(10);
+    await expect(project.showAll).toHaveText('Show all sessions');
+    await project.showAll.click();
+    await expect(project.rootRows).toHaveCount(17);
+    await expect(project.showOlder).toBeVisible();
+    // The page past the cursor holds the other five unlisted rows: the
+    // pager delivers them, and the full view paging enters keeps them
+    // listed.
+    await project.showOlder.click();
+    await expect(project.rootRows).toHaveCount(22);
+    // The listing's remainder is rows the refresh already brought; the
+    // pager walks them to the cursor's end and retires.
+    await project.showOlder.click();
+    await project.showOlder.click();
+    await project.showOlder.click();
+    await expect(project.rootRows).toHaveCount(22);
+    await expect(project.showOlder).toHaveCount(0);
+    await expect(project.showAll).toHaveCount(0);
     await settled(page, agent);
   });
 
@@ -541,6 +684,31 @@ test.describe('rail and projects', () => {
       await project.sessionRow('Fix auth bug').hover();
       await project.sessionActions('Fix auth bug').click();
       await expect(menu(page).item('Delete')).toBeDisabled();
+      await settled(page, agent);
+    });
+  });
+
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+    test('every folder level keeps its indent in the drawer', async ({ page, agent }) => {
+      await seed(page, agent, { connections: [{ profile: 'v2', expanded: true }] });
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Show sessions' }).tap();
+      const conn = new Rail(page).connection('fake-v2');
+      await conn.expand();
+      const project = conn.project('agent-mission-control');
+      await project.expand();
+      await conn.project('ui').expand();
+      // The drawer fills the screen, but the tree keeps its geometry: a
+      // nested row sits eight pixels deeper than the row it sits under,
+      // on the phone as in the wide rail — a flattened phone margin once
+      // put every project row on one column.
+      const folder = (await conn.folderRow('/home/user').boundingBox())!;
+      const parent = (await project.node.boundingBox())!;
+      const nested = (await conn.project('ui').node.boundingBox())!;
+      expect(parent.x - folder.x).toBe(8);
+      expect(nested.x - parent.x).toBe(8);
       await settled(page, agent);
     });
   });

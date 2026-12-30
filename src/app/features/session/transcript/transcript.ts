@@ -261,7 +261,7 @@ type Segment =
       <div class="transcript-tools" role="group" aria-label="Transcript controls">
         <button
           type="button"
-          class="icon-btn prompt-nav"
+          class="icon-btn"
           (click)="jumpToPrompt(-1)"
           [disabled]="!hasPreviousPrompt()"
           title="Previous prompt (Alt+↑)"
@@ -271,7 +271,7 @@ type Segment =
         </button>
         <button
           type="button"
-          class="icon-btn prompt-nav"
+          class="icon-btn"
           (click)="jumpToPrompt(1)"
           [disabled]="!hasNextPrompt()"
           title="Next prompt (Alt+↓)"
@@ -327,15 +327,6 @@ type Segment =
       max-width: var(--content-width);
       margin: 0 auto;
       padding: var(--pad-lg) var(--pad-xl) 32px;
-    }
-    /* On a phone the tools ride the session header's one row (compact mode:
-     * the transcript's own footer never renders them there), where the two
-     * prompt jumps do not fit — keyboard affordances on a bar with no room. */
-    @media (width <= 600px) {
-      .transcript-tools .prompt-nav,
-      .transcript-tools .tools-sep {
-        display: none;
-      }
     }
     .transcript-tools {
       position: absolute;

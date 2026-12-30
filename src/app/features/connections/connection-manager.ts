@@ -11,6 +11,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { ConnectionService } from '../../core/state/connection.service';
 import type { ConnectionRuntime } from '../../core/state/connection-runtime';
+import { defaultHostAlias, effectiveHostAlias } from '../../core/state/host-groups';
 import { A11yModule } from '@angular/cdk/a11y';
 import { Icon } from '../../ui/icon';
 import { MenuService } from '../../ui/menu';
@@ -54,6 +55,7 @@ interface ConnectionDraft {
   id: string;
   name: string;
   url: string;
+  hostAlias: string;
   /**
    * Carried, not edited: the dialog has no enabled switch — enable/disable is
    * the rail's and the card's menu, where it acts on a connection that
@@ -282,6 +284,9 @@ class CapabilityMatrix {
               <strong class="ellipsis">{{ runtime.config.name }}</strong>
               <span class="mono faint ellipsis grow">{{ runtime.config.url }}</span>
               <span class="badge muted">{{ statusLabel(runtime) }}</span>
+              <span class="badge muted host-badge" [title]="hostTitle(runtime)">{{
+                hostAlias(runtime)
+              }}</span>
               <button
                 type="button"
                 class="btn small"
@@ -359,6 +364,23 @@ class CapabilityMatrix {
                   localhost.
                 </span>
               }
+            </label>
+            <label class="field">
+              <span class="label-text">Host alias</span>
+              <input
+                class="input mono"
+                [value]="draft.hostAlias"
+                (input)="patchDraft({ hostAlias: $any($event.target).value })"
+                [placeholder]="defaultHost(draft.url) || 'devbox'"
+              />
+              <span class="hint">
+                Connections with the same host alias share one folder tree in the sidebar.
+                @if (defaultHost(draft.url); as host) {
+                  Leave blank to group by <code>{{ host }}</code>.
+                } @else {
+                  Leave blank to group by the URL hostname.
+                }
+              </span>
             </label>
             <label class="field">
               <span class="label-text">Backend</span>
@@ -1003,6 +1025,7 @@ export class ConnectionManager {
       id: '',
       name: '',
       url: '',
+      hostAlias: '',
       enabled: true,
       order: this.runtimes().length,
       backend: 'standard',
@@ -1053,6 +1076,19 @@ export class ConnectionManager {
     const draft = this.editing();
     if (!draft || draft.backend !== 'ticket') return null;
     return certificateTrustUrl(draft.url);
+  }
+
+  defaultHost(url: string): string {
+    return url.trim() ? defaultHostAlias(url) : '';
+  }
+
+  hostAlias(runtime: ConnectionRuntime): string {
+    return effectiveHostAlias(runtime.config);
+  }
+
+  hostTitle(runtime: ConnectionRuntime): string {
+    const custom = runtime.config.hostAlias.trim();
+    return custom ? `Host alias: ${custom}` : `Host alias (from URL): ${this.hostAlias(runtime)}`;
   }
 
   isValidUrl(url: string): boolean {

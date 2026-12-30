@@ -1,9 +1,9 @@
 import { test, expect, settled, attachOracles } from '../fixtures';
 import { seed } from '../support/seed';
 import { menu } from '../pages/menu';
+import { LandingPage } from '../pages/landing';
 import { Rail } from '../pages/rail';
 import { SessionPage, Transcript } from '../pages/session';
-import { BrowsePage } from '../pages/browse';
 import { openSeededSession } from '../pages/flows';
 
 /**
@@ -13,6 +13,36 @@ import { openSeededSession } from '../pages/flows';
  * unknown/deleted sessions.
  */
 test.describe('navigation and tabs', () => {
+  test('browser Back from a new empty session returns home and deletes it when confirmed', async ({
+    page,
+    agent,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await seed(page, agent, { prefs: { deleteEmptySessions: 'ask' } });
+    await page.goto('/agent-mission-control/');
+    const home = new LandingPage(page);
+    const start = home.startIn.filter({ hasText: 'notes' });
+    await expect(start).toBeVisible();
+    const homeUrl = page.url();
+    await start.click();
+    await expect(new SessionPage(page).composer.textarea).toBeEditable();
+
+    const confirmations: string[] = [];
+    page.on('dialog', (dialog) => {
+      confirmations.push(dialog.message());
+      void dialog.accept();
+    });
+    await page.goBack();
+    await expect(home.root).toBeVisible();
+    await settled(page, agent);
+
+    expect(agent.log.count('session/new')).toBe(1);
+    expect(confirmations).toEqual(['Delete this empty session?']);
+    expect(agent.log.count('session/delete')).toBe(1);
+    await expect(page).toHaveURL(homeUrl);
+    await expect(home.recent.filter({ hasText: 'Untitled' })).toHaveCount(0);
+  });
+
   test('back and forward move between open sessions', async ({ page, agent }) => {
     await seed(page, agent);
     await page.goto('/');
@@ -220,26 +250,18 @@ test.describe('navigation and tabs', () => {
     await settled(page, agent);
   });
 
-  test('deleting the open session from its header returns the view to its project', async ({
+  test('deleting the open session from its header returns the view home', async ({
     page,
     agent,
   }) => {
     await seed(page, agent);
     await page.goto('/');
-    const opened = await openSeededSession(page, agent, { title: 'Fix auth bug' });
+    await openSeededSession(page, agent, { title: 'Fix auth bug' });
     const session = new SessionPage(page);
     page.once('dialog', (dialog) => void dialog.accept());
     await session.actionsButton.click();
     await menu(page).item('Delete session').click();
-    // The project the session ran in is the nearest thing that still
-    // exists: pane and URL land on it, and no address of a session the
-    // agent no longer has stays in the location.
-    const browse = new BrowsePage(page);
-    await expect(browse.heading).toHaveText('Project');
-    await expect(browse.projectPath).toHaveText(opened.cwd);
-    await expect(page).toHaveURL(
-      new RegExp(`/c/${opened.connectionId}/d/${encodeURIComponent(opened.cwd)}$`),
-    );
+    await expect(page).toHaveURL('/');
     await settled(page, agent);
     expect(agent.log.count('session/delete')).toBe(1);
     await expect(new Rail(page).connection('fake-v2').sessionRow('Fix auth bug')).toHaveCount(0);
@@ -251,13 +273,10 @@ test.describe('navigation and tabs', () => {
     await settled(page, agent);
   });
 
-  test('deleting the open session from the rail returns the view to its project', async ({
-    page,
-    agent,
-  }) => {
+  test('deleting the open session from the rail returns the view home', async ({ page, agent }) => {
     await seed(page, agent);
     await page.goto('/');
-    const opened = await openSeededSession(page, agent, { title: 'Fix auth bug' });
+    await openSeededSession(page, agent, { title: 'Fix auth bug' });
     const rail = new Rail(page);
     const conn = rail.connection('fake-v2');
     const project = conn.project('agent-mission-control');
@@ -266,12 +285,7 @@ test.describe('navigation and tabs', () => {
     await row.hover();
     await project.sessionActions('Fix auth bug').click();
     await menu(page).item('Delete').click();
-    const browse = new BrowsePage(page);
-    await expect(browse.heading).toHaveText('Project');
-    await expect(browse.projectPath).toHaveText(opened.cwd);
-    await expect(page).toHaveURL(
-      new RegExp(`/c/${opened.connectionId}/d/${encodeURIComponent(opened.cwd)}$`),
-    );
+    await expect(page).toHaveURL('/');
     await expect(row).toHaveCount(0);
     await settled(page, agent);
     expect(agent.log.count('session/delete')).toBe(1);

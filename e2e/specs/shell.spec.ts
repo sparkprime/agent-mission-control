@@ -2,6 +2,7 @@ import { test, expect, settled } from '../fixtures';
 import type { Locator, Page } from '@playwright/test';
 import { seed } from '../support/seed';
 import { openSeededSession } from '../pages/flows';
+import { Rail } from '../pages/rail';
 import { SessionPage, Transcript } from '../pages/session';
 
 /**
@@ -182,19 +183,41 @@ test.describe('on a phone', () => {
     await expect(show).toBeFocused();
 
     await show.tap();
-    await openSeededSession(page, agent);
+    const conn = new Rail(page).connection('fake-v2');
+    await conn.nameLabel.tap();
+    await conn.folderRow('/home/user').tap();
+    const project = conn.project('agent-mission-control');
+    await project.labelText.tap();
+    await expect(drawer).toBeVisible();
+    await expect(page).toHaveURL('/');
+    await project.sessionRow('Fix auth bug').tap();
     await expect(drawer).toBeHidden();
     const session = new SessionPage(page);
     await expect(session.composer.textarea).toBeEditable();
-    // One row of session chrome: the head fits the phone without wrapping
-    // (the shell bar above carries the navigation).
-    const head = page.locator('app-session-header .head');
-    expect((await head.boundingBox())!.height).toBeLessThan(60);
+    // Title and session actions share the first row. The visible status
+    // label and all transcript controls share the second, even at 320px.
+    const title = (await session.renameButton.boundingBox())!;
+    const actions = (await session.actionsButton.boundingBox())!;
+    const newSession = (await session.newSessionLink.boundingBox())!;
+    expect(actions.y).toBe(title.y);
+    expect(newSession.y).toBe(title.y);
+    expect(actions.x).toBeGreaterThan(title.x);
+    expect(newSession.x).toBeGreaterThan(actions.x);
+    const status = session.activityPill.getByText('Idle', { exact: true });
+    await expect(status).toBeInViewport({ ratio: 1 });
+    const label = (await status.boundingBox())!;
+    expect(label.y).toBeGreaterThan(title.y + title.height);
     const controls = page.locator('app-session-header').getByRole('group', {
       name: 'Transcript controls',
     });
+    const tools = (await controls.boundingBox())!;
+    expect(label.x + label.width).toBeLessThan(tools.x);
+    expect(label.y).toBeGreaterThan(tools.y);
+    expect(label.y + label.height).toBeLessThan(tools.y + tools.height);
+    await expect(controls).toBeInViewport({ ratio: 1 });
+    await expect(controls.getByRole('button', { name: 'Previous prompt' })).toBeVisible();
+    await expect(controls.getByRole('button', { name: 'Next prompt' })).toBeVisible();
     const expand = controls.getByRole('button', { name: 'Expand all' });
-    await expect(expand).toBeInViewport({ ratio: 1 });
     await expand.tap();
     await expect(new Transcript(page).toolCallRow('Read src/auth/login.ts')).toHaveAttribute(
       'aria-expanded',

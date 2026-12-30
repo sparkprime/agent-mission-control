@@ -83,10 +83,7 @@ export class PageTitle {
       case 'c/:connectionId/d/:cwd/s/:sessionId':
         // While the session is still opening (or failed to), the project or
         // connection named in the URL is the best leaf there is.
-        return this.sessionLeaf(page) ?? this.browseLeaf(page);
-      case 'c/:connectionId':
-      case 'c/:connectionId/d/:cwd':
-        return this.browseLeaf(page);
+        return this.sessionLeaf(page) ?? this.sessionLocationLeaf(page);
       case 'c/:connectionId/d/:cwd/new':
         return 'New session';
       case 'settings':
@@ -111,7 +108,7 @@ export class PageTitle {
   }
 
   /** The project's rail label, else the connection's name. */
-  private browseLeaf(page: Page): string | null {
+  private sessionLocationLeaf(page: Page): string | null {
     const runtime = this.connections.get(page.params['connectionId']);
     if (!runtime) return null;
     const raw = page.params['cwd'];

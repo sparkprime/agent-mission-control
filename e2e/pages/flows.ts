@@ -53,7 +53,7 @@ export async function openSeededSession(
     // Each expand fills its rows asynchronously, so rescan until the row shows.
     const projectCount = await projectNodes.count();
     for (let i = 0; i < projectCount && !href; i++) {
-      const projectLabel = await projectNodes.nth(i).locator('a.proj-label').innerText();
+      const projectLabel = await projectNodes.nth(i).locator('.proj-label').innerText();
       const node = conn.project(projectLabel);
       await node.expand();
       const candidate = node.sessions.locator('a.session-row').filter({ hasText: title }).first();

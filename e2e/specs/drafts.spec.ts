@@ -4,7 +4,6 @@ import type { FakeAgentServer } from '../fake-agent/server';
 import { seed } from '../support/seed';
 import { Rail, type RailProject } from '../pages/rail';
 import { SessionPage } from '../pages/session';
-import { BrowsePage } from '../pages/browse';
 import { menu } from '../pages/menu';
 
 /** A 1×1 PNG: the smallest image the picker accepts. */
@@ -196,12 +195,8 @@ test.describe('drafts', () => {
     await menu(page).item('Delete session').click();
     // The header delete warns about the draft as the rail's does…
     expect(confirmations[0]).toContain('unsent draft');
-    // …and the view lands on the deleted session's project, the draft gone
-    // with the session. The cleanup is user-invisible, so it is asserted
-    // from the shared document itself.
-    const browse = new BrowsePage(page);
-    await expect(browse.heading).toHaveText('Project');
-    await expect(browse.projectPath).toHaveText('/home/user/notes');
+    // …and the view returns home. Verify draft cleanup from the shared document.
+    await expect(page).toHaveURL('/');
     await expect(project.sessionRow('Untitled')).toHaveCount(0);
     await settled(page, agent);
     expect(await storedDraftCount(page)).toBe(0);

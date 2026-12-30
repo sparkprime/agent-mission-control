@@ -16,7 +16,7 @@ only on literal `/`s, so one segment stays one segment in both directions.
 ## Decision
 
 - Every route below a connection carries the working directory as a
-  `d/:cwd` path segment: session, new-session, and the project browse pane.
+  `d/:cwd` path segment: session and new-session.
 - The segment is mandatory. Nothing looks a session's `cwd` up: opening a
   session goes straight from the URL to the one resume, and a URL whose
   session the agent no longer knows shows the open-error pane.

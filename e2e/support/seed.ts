@@ -6,6 +6,7 @@ import type {
   PersistedDoc,
 } from '../../src/app/core/persistence/local-storage';
 import { DEFAULT_TICKET_EXCHANGE } from '../../src/app/core/acp/transport/ticket-transport';
+import { effectiveHostAlias } from '../../src/app/core/state/host-groups';
 import type { RailState, TabDoc } from '../../src/app/core/persistence/tab-store';
 import type { FakeAgentServer } from '../fake-agent/server';
 import type { Profile } from '../fake-agent/wire';
@@ -39,6 +40,8 @@ const DEFAULT_PREFS: DisplayPreferences = {
 export interface SeedInput {
   profile: Profile;
   name?: string;
+  /** Optional host alias override; '' uses the URL hostname. */
+  hostAlias?: string;
   enabled?: boolean;
   /** Start with the rail connection row expanded. */
   expanded?: boolean;
@@ -83,6 +86,7 @@ export async function seed(
     id: `c-e2e-${i + 1}`,
     name: c.name ?? `fake-${c.profile}`,
     url: c.url ?? agent.url(c.profile),
+    hostAlias: c.hostAlias ?? '',
     enabled: c.enabled ?? true,
     order: i,
     backend: c.backend ?? 'standard',
@@ -98,12 +102,12 @@ export async function seed(
     tokenHeaders: c.tokenHeaders ?? '',
     fallbackMinutes: c.fallbackMinutes ?? 0,
   }));
-  const rail: RailState = { connections: {}, projects: {}, subagents: {} };
+  const rail: RailState = { hosts: {}, projects: {}, subagents: {} };
   inputs.forEach((c, i) => {
-    if (c.expanded) rail.connections[`c-e2e-${i + 1}`] = true;
+    if (c.expanded) rail.hosts[effectiveHostAlias(connections[i])] = true;
   });
   const doc: PersistedDoc = {
-    version: 12,
+    version: 13,
     connections,
     prefs: { ...DEFAULT_PREFS, ...(input.prefs ?? {}) },
     subagents: {},

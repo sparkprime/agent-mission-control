@@ -27,7 +27,8 @@ import {
   type TicketFailure,
 } from '../acp/transport/ticket-transport';
 import { SocketOpenError } from '../acp/transport/ws-transport';
-import { buildProjectIndex, normalizeCwd, projectKey, type Project } from './project-index';
+import { buildProjectIndex, normalizeCwd, type Project } from './project-index';
+import { effectiveHostAlias } from './host-groups';
 import { SubagentRegistry } from './subagent-registry';
 import type { PersistedConnection, PersistedSubagent } from '../persistence/local-storage';
 
@@ -35,10 +36,8 @@ import type { PersistedConnection, PersistedSubagent } from '../persistence/loca
 export interface ConnectionHost {
   cachedSubagents(connectionId: string): PersistedSubagent[];
   persistSubagents(connectionId: string, list: PersistedSubagent[]): void;
-  isConnectionExpanded(connectionId: string): boolean;
-  setRailConnectionExpanded(connectionId: string, expanded: boolean): void;
-  isProjectExpanded(connectionId: string, cwd: string): boolean;
-  setProjectExpanded(connectionId: string, cwd: string, expanded: boolean): void;
+  isHostExpanded(alias: string): boolean;
+  revealHost(alias: string): void;
   isSubagentGroupExpanded(connectionId: string, parentSessionId: string): boolean;
   setSubagentGroupExpanded(connectionId: string, parentSessionId: string, expanded: boolean): void;
   /** Writes the config; false when the connection was removed elsewhere. */
@@ -171,7 +170,8 @@ const FOCUS_REFRESH_MIN_AGE_MS = 5000;
  * single one. Expanding a project loads its `cwd`-filtered first page
  * (`loadProjectSessions`), merged in so a short or empty page can never
  * blank a project out. "Show older" continues a project's listing from its
- * cursor. A session created or opened in
+ * cursor, recorded only where rows the app has never listed could sit
+ * beyond it. A session created or opened in
  * this tab keeps a fallback row while the agent has never listed it, since
  * some agents list no session without messages; the fallback retires the
  * moment the agent lists the session, so the agent's later omission ends the
@@ -205,7 +205,6 @@ export class ConnectionRuntime {
   /** Subagent children of this connection's sessions (see `SubagentRegistry`). */
   readonly subagents: SubagentRegistry;
   readonly listing = signal(false);
-  readonly expanded = signal(false);
   /**
    * The failure of the last connect attempt that never reached the agent: a
    * refused ticket exchange (a ticket backend with a key), or a socket
@@ -260,15 +259,13 @@ export class ConnectionRuntime {
   private reconnectCycleActive = false;
   private readonly projectCursors = new Map<string, string | null>();
   /**
-   * Projects whose rail rows are fully shown rather than previewed, keyed
-   * by `normalizeCwd`. In memory on purpose, where every other rail
-   * expansion flag persists: a full view is a zoom the user asked for
-   * once, and it ends where the asking context ends — the project
-   * collapsing (`setProjectExpanded` clears the entry) or this tab
-   * reloading — so no project can flood the rail for good. Cleared with
-   * the session list it describes (`discardSessionList`).
+   * Whether the last refresh stopped at `MAX_LIST_PAGES` instead of the
+   * listing's end — the one state whose older rows a project's own pages
+   * can still reach. Set by `refreshOnce`, dropped with the list it
+   * described.
    */
-  private readonly fullyShownProjects = signal<ReadonlySet<string>>(new Set());
+  private listingCapped = false;
+
   /**
    * Sessions created or opened in this tab that the agent has never listed:
    * rows this tab keeps alive on its own (see `addLocalSession`). A listing
@@ -325,9 +322,6 @@ export class ConnectionRuntime {
       persist: (list) => this.service.persistSubagents(config.id, list),
     });
     if (!config.enabled) this.status.set('disabled');
-    // Restoring persisted expansion sets the signal directly, so it never
-    // connects anything; auto-connect or a user expansion does that.
-    else if (this.service.isConnectionExpanded(this.id)) this.expanded.set(true);
   }
 
   // -- reactive views -------------------------------------------------------
@@ -400,7 +394,7 @@ export class ConnectionRuntime {
       this.discardSessionList();
     } else if (this.status() === 'disabled') {
       this.status.set('idle');
-      if (this.expanded()) {
+      if (this.service.isHostExpanded(effectiveHostAlias(config))) {
         void this.ensureReady()
           .then(() => this.refresh())
           .catch(() => {});
@@ -415,31 +409,19 @@ export class ConnectionRuntime {
     void this.service.updateConnection({ ...this.config, enabled });
   }
 
-  setExpanded(expanded: boolean): void {
-    this.expanded.set(expanded);
-    this.service.setRailConnectionExpanded(this.id, expanded);
-    // A disabled connection shows its row instead of connecting.
-    if (expanded && this.status() !== 'disabled') {
-      void this.ensureReady()
-        .then(() => this.refresh())
-        .catch(() => {});
-    }
-  }
-
   /**
-   * Open this row so its failure pane shows: the load-time auto-connect
-   * failed (the service calls this from that path), and a fresh tab starts
-   * with every row collapsed, so without this the failure hides behind a
-   * tinted chevron and a hover. No connect attempt comes with the expansion
-   * — the pane's own Reconnect is the retry path. A connection that did not
-   * end its attempt at `error` or `auth-required` — healthy, disabled, or
-   * cycling, whose status the cycle owns — is left alone.
+   * Open this connection's host row so its failure pane shows: the load-time
+   * auto-connect failed (the service calls this from that path), and a fresh
+   * tab starts with every row collapsed, so without this the failure would
+   * hide. No connect attempt comes with the expansion — the pane's own
+   * Reconnect is the retry path. A connection that did not end its attempt
+   * at `error` or `auth-required` — healthy, disabled, or cycling, whose
+   * status the cycle owns — is left alone.
    */
   revealFailure(): void {
     const status = this.status();
     if (status !== 'error' && status !== 'auth-required') return;
-    this.expanded.set(true);
-    this.service.setRailConnectionExpanded(this.id, true);
+    this.service.revealHost(effectiveHostAlias(this.config));
   }
 
   /** Connect (lazily) and initialize; idempotent. */
@@ -988,7 +970,8 @@ export class ConnectionRuntime {
    * one place, not in every listener that calls this.
    */
   refreshOnFocus(): void {
-    if (this.status() !== 'ready' || !this.expanded()) return;
+    if (this.status() !== 'ready' || !this.service.isHostExpanded(effectiveHostAlias(this.config)))
+      return;
     if (this.lastListedAt !== null && Date.now() - this.lastListedAt < FOCUS_REFRESH_MIN_AGE_MS)
       return;
     void this.refresh();
@@ -1012,6 +995,10 @@ export class ConnectionRuntime {
         cursor = result.nextCursor;
         if (cursor === undefined) break;
       }
+      // Whether the refresh reached the listing's end or stopped at its
+      // page cap: a capped listing leaves older rows that a project's own
+      // pages can still reach, an ended one leaves none.
+      this.listingCapped = cursor !== undefined;
       // The per-project cursors belong to the list being replaced; each
       // project's expand re-establishes its paging.
       this.confirmListedSessions(listed);
@@ -1032,7 +1019,9 @@ export class ConnectionRuntime {
    * Fetch a project's first page with the `cwd` filter and merge it in, never
    * replacing what is known, so a short or empty page (cursor quirks, races, an
    * agent filtering differently) cannot blank the project out. The project's
-   * cursor, where "Show older" continues, is recorded the first time only.
+   * cursor, where "Show older" continues, is recorded the first time only,
+   * and only where rows the app has never listed could sit beyond it
+   * (`loadProjectSessionsOnce` says when that is).
    */
   loadProjectSessions(cwd: string): Promise<void> {
     const key = normalizeCwd(cwd);
@@ -1052,7 +1041,20 @@ export class ConnectionRuntime {
     try {
       const key = normalizeCwd(cwd);
       const result = await adapter.sessionApi.list({ cwd });
-      if (!this.projectCursors.has(key)) {
+      // The cursor is recorded only where the pages beyond it could hold
+      // rows the app has never listed: the connection's own refresh stopped
+      // at its page cap, or this first page itself brought unlisted rows —
+      // another client's newer work, more of which can sit just past it. A
+      // refresh that ran to the listing's end already holds every row the
+      // agent had, and a first page made only of rows the app knows says
+      // nothing newer has arrived, so the pages beyond the cursor are
+      // already listed too: recording it would offer a "Show older" with
+      // nothing older to fetch.
+      const known = new Set(this.sessions().map((s) => s.sessionId));
+      if (
+        !this.projectCursors.has(key) &&
+        (this.listingCapped || result.sessions.some((s) => !known.has(s.sessionId)))
+      ) {
         this.projectCursors.set(key, result.nextCursor ?? null);
       }
       this.confirmListedSessions(result.sessions);
@@ -1085,35 +1087,6 @@ export class ConnectionRuntime {
 
   hasMoreForProject(cwd: string): boolean {
     return (this.projectCursors.get(normalizeCwd(cwd)) ?? null) !== null;
-  }
-
-  projectKeyOf(cwd: string): string {
-    return projectKey(this.id, cwd);
-  }
-
-  isProjectExpanded(cwd: string): boolean {
-    return this.service.isProjectExpanded(this.id, cwd);
-  }
-
-  setProjectExpanded(cwd: string, expanded: boolean): void {
-    this.service.setProjectExpanded(this.id, cwd, expanded);
-    // A collapsed project forgets its full view: reopening starts at the
-    // preview, so the rail never re-floods on its own.
-    if (!expanded) this.setProjectFullyShown(cwd, false);
-  }
-
-  /** Whether an expanded project shows every loaded root row, not its preview. */
-  isProjectFullyShown(cwd: string): boolean {
-    return this.fullyShownProjects().has(normalizeCwd(cwd));
-  }
-
-  setProjectFullyShown(cwd: string, shown: boolean): void {
-    const key = normalizeCwd(cwd);
-    const next = new Set(this.fullyShownProjects());
-    if (shown === next.has(key)) return;
-    if (shown) next.add(key);
-    else next.delete(key);
-    this.fullyShownProjects.set(next);
   }
 
   /** Whether a parent session's subagent children are expanded in this tab. */
@@ -1169,7 +1142,7 @@ export class ConnectionRuntime {
   private discardSessionList(): void {
     this.sessions.set([]);
     this.projectCursors.clear();
-    this.fullyShownProjects.set(new Set());
+    this.listingCapped = false;
   }
 
   /**

@@ -6,12 +6,14 @@ import {
   inject,
   signal,
 } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { ConnectionService } from '../../core/state/connection.service';
 import type { ConnectionRuntime } from '../../core/state/connection-runtime';
+import { enabledHostRuntimes } from '../../core/state/host-groups';
 import { SessionStore } from '../../core/state/session.store';
 import { relativeTime } from '../../ui/format';
 import { Icon } from '../../ui/icon';
+import { MenuService } from '../../ui/menu';
 
 /** What a row that opens a session needs of its summary. */
 interface HomeSession {
@@ -23,21 +25,22 @@ interface HomeSession {
   updatedAt: string | null;
 }
 
-/** One directory of the "Start in…" list. */
+/** One host + directory shortcut of the "Start in…" list. */
 interface HomeDirectory {
-  connId: string;
-  connName: string;
+  hostAlias: string;
   cwd: string;
   label: string;
   lastActivity: string | null;
+  eligible: ConnectionRuntime[];
 }
 
 /**
  * Routed at `/`: the home page. It answers the two questions a return visit
  * asks — what needs me, and where do I pick up — before anything else: the
  * sessions that need input or are running head the page, recent sessions
- * follow, and "Start in…" offers the most recently used directories as
- * one-click starts. With no connections yet, it is the onboarding pane
+ * follow, and "Start in…" offers the most recently used host directories as
+ * one-click starts (opening a connection chooser when a host has several
+ * enabled connections). With no connections yet, it is the onboarding pane
  * instead.
  *
  * The rail answers the same questions as a map; this page answers them as a
@@ -77,75 +80,71 @@ interface HomeDirectory {
       </div>
     } @else {
       <div class="home">
-        @if (needsInput().length > 0) {
-          <section class="list attention needs">
-            <h3>Needs input</h3>
-            @for (row of needsInput(); track row.connId + row.sessionId) {
-              <a class="entry" [routerLink]="['/c', row.connId, 'd', row.cwd, 's', row.sessionId]">
-                <span class="dot warn attention" aria-label="Needs input"></span>
-                <span class="ellipsis grow">{{ row.title || 'Untitled' }}</span>
-                <span class="faint">{{ row.connName }} · {{ folderOf(row.cwd) }}</span>
-              </a>
-            }
-          </section>
-        }
-        @if (running().length > 0) {
-          <section class="list running">
-            <h3>Running</h3>
-            @for (row of running(); track row.connId + row.sessionId) {
-              <a class="entry" [routerLink]="['/c', row.connId, 'd', row.cwd, 's', row.sessionId]">
-                <span class="spinner" aria-label="Running"></span>
-                <span class="ellipsis grow">{{ row.title || 'Untitled' }}</span>
-                <span class="faint">{{ row.connName }} · {{ folderOf(row.cwd) }}</span>
-              </a>
-            }
-          </section>
-        }
-        @if (recentSessions().length > 0) {
-          <section class="list recent">
-            <h3>Recent</h3>
-            @for (row of recentSessions(); track row.connId + row.sessionId) {
-              <a class="entry" [routerLink]="['/c', row.connId, 'd', row.cwd, 's', row.sessionId]">
-                <span class="ellipsis grow">{{ row.title || 'Untitled' }}</span>
-                <span class="faint">
-                  {{ row.connName }} · {{ folderOf(row.cwd) }} ·
-                  {{ row.updatedAt ? relativeTime(row.updatedAt, now()) : '' }}
-                </span>
-              </a>
-            }
-          </section>
+        @for (section of sessionLists(); track section.kind) {
+          @if (section.rows.length > 0) {
+            <section class="list" [class]="section.kind">
+              <h3>{{ section.heading }}</h3>
+              @for (row of section.rows; track row.connId + row.sessionId) {
+                <a
+                  class="entry"
+                  [routerLink]="['/c', row.connId, 'd', row.cwd, 's', row.sessionId]"
+                >
+                  @if (section.kind === 'needs') {
+                    <span class="entry-icon dot warn attention" aria-label="Needs input"></span>
+                  } @else if (section.kind === 'running') {
+                    <span class="entry-icon spinner" aria-label="Running"></span>
+                  }
+                  <span class="entry-title ellipsis grow">{{ row.title || 'Untitled' }}</span>
+                  <span class="entry-meta faint">
+                    {{ row.connName }} · {{ folderOf(row.cwd) }}
+                    @let age = relativeTime(row.updatedAt, now());
+                    @if (age) {
+                      · {{ age }}
+                    }
+                  </span>
+                </a>
+              }
+            </section>
+          }
         }
         @if (startIn().length > 0) {
           <section class="list start">
             <h3>Start in…</h3>
-            @for (row of startIn(); track row.connId + row.cwd) {
-              <a class="entry" [routerLink]="['/c', row.connId, 'd', row.cwd, 'new']">
-                <app-icon name="plus" [size]="13" />
-                <span class="ellipsis grow" [title]="row.cwd">{{ row.label }}</span>
-                <span class="faint">
-                  {{ row.connName }}
-                  @if (row.lastActivity) {
-                    · {{ relativeTime(row.lastActivity, now()) }}
-                  }
-                </span>
-              </a>
+            @for (row of startIn(); track startTrackKey(row)) {
+              @if (row.eligible.length === 1) {
+                <a class="entry" [routerLink]="['/c', row.eligible[0].id, 'd', row.cwd, 'new']">
+                  <app-icon class="entry-icon" name="plus" [size]="13" />
+                  <span class="entry-title ellipsis grow" [title]="row.cwd">{{ row.label }}</span>
+                  <span class="entry-meta faint">
+                    {{ row.eligible[0].config.name }}
+                    @if (row.lastActivity) {
+                      · {{ relativeTime(row.lastActivity, now()) }}
+                    }
+                  </span>
+                </a>
+              } @else if (row.eligible.length > 1) {
+                <button
+                  type="button"
+                  class="entry start-btn"
+                  (click)="chooseConnection(row, $event)"
+                >
+                  <app-icon class="entry-icon" name="plus" [size]="13" />
+                  <span class="entry-title ellipsis grow" [title]="row.cwd">{{ row.label }}</span>
+                  <span class="entry-meta faint">
+                    {{ row.hostAlias }}
+                    @if (row.lastActivity) {
+                      · {{ relativeTime(row.lastActivity, now()) }}
+                    }
+                  </span>
+                </button>
+              }
             }
           </section>
         }
         @if (recentSessions().length === 0 && startIn().length === 0) {
-          <p class="muted">No sessions yet. Start one in a directory, or add a project.</p>
-        }
-        @if (runtimes().length > 0) {
-          <section class="list connections">
-            <h3>All directories</h3>
-            @for (runtime of runtimes(); track runtime.id) {
-              <a class="entry" [routerLink]="['/c', runtime.id]">
-                <app-icon name="folder" [size]="13" />
-                <span class="ellipsis grow">{{ runtime.config.name }}</span>
-                <span class="faint">Browse</span>
-              </a>
-            }
-          </section>
+          <p class="muted">
+            No sessions yet. Choose a host in Sessions and select “New session in…” to get started.
+          </p>
         }
       </div>
     }
@@ -221,6 +220,11 @@ interface HomeDirectory {
       text-decoration: none;
       color: var(--text);
     }
+    .start-btn {
+      width: 100%;
+      text-align: start;
+      cursor: pointer;
+    }
     .entry:hover {
       background: var(--bg-hover);
     }
@@ -228,7 +232,7 @@ interface HomeDirectory {
       flex: none;
       color: var(--text-muted);
     }
-    .entry .faint {
+    .entry-meta {
       flex: none;
       max-width: 50%;
       overflow-wrap: anywhere;
@@ -236,11 +240,39 @@ interface HomeDirectory {
       font-size: 11px;
       text-align: end;
     }
+    @media (width <= 600px) {
+      .entry {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 2px 0;
+      }
+      .entry-icon {
+        grid-area: 1 / 1;
+        align-self: start;
+        margin-block-start: 3px;
+        margin-inline-end: 8px;
+      }
+      .entry-title,
+      .entry-meta {
+        grid-column: 2;
+        overflow-wrap: anywhere;
+      }
+      .entry-title {
+        overflow: visible;
+        white-space: normal;
+      }
+      .entry-meta {
+        max-width: none;
+        text-align: start;
+      }
+    }
   `,
 })
 export class LandingPage {
   private readonly connections = inject(ConnectionService);
   private readonly sessionStore = inject(SessionStore);
+  private readonly menu = inject(MenuService);
+  private readonly router = inject(Router);
 
   readonly runtimes = this.connections.runtimes;
 
@@ -271,31 +303,39 @@ export class LandingPage {
    * request the agent holds for a view that left — or, for the session this
    * tab has open, its own model.
    */
-  readonly needsInput = computed(() =>
+  private readonly needsInput = computed(() =>
     this.allSessions().filter((row) => this.sessionNeedsInput(row.connId, row.sessionId)),
   );
 
-  readonly running = computed(() =>
+  private readonly running = computed(() =>
     this.allSessions().filter((row) => this.sessionRunning(row.connId, row.sessionId)),
   );
 
   readonly recentSessions = computed(() => this.allSessions().slice(0, 8));
 
+  readonly sessionLists = computed(() => [
+    { kind: 'needs', heading: 'Needs input', rows: this.needsInput() },
+    { kind: 'running', heading: 'Running', rows: this.running() },
+    { kind: 'recent', heading: 'Recent', rows: this.recentSessions() },
+  ]);
+
   /**
-   * The most recently used directories, each a one-click start. This is
-   * where the by-recency ordering the rail's tree does not carry survives
-   * `docs/decisions/one-rail-layout.md`.
+   * The most recently used host directories, one shortcut per host and folder.
+   * This is where the by-recency ordering the rail's tree does not carry lives
+   * (`docs/decisions/one-rail-layout.md`).
    */
   readonly startIn = computed<HomeDirectory[]>(() => {
     const dirs: HomeDirectory[] = [];
-    for (const runtime of this.runtimes()) {
-      for (const project of runtime.projects()) {
+    for (const host of this.connections.hosts()) {
+      const eligible = enabledHostRuntimes(host.runtimes);
+      if (eligible.length === 0) continue;
+      for (const project of host.projects) {
         dirs.push({
-          connId: runtime.id,
-          connName: runtime.config.name,
+          hostAlias: host.alias,
           cwd: project.cwd,
           label: project.label,
           lastActivity: project.lastActivity,
+          eligible,
         });
       }
     }
@@ -307,6 +347,28 @@ export class LandingPage {
   constructor() {
     const timer = setInterval(() => this.now.set(Date.now()), 60_000);
     inject(DestroyRef).onDestroy(() => clearInterval(timer));
+  }
+
+  startTrackKey(row: HomeDirectory): string {
+    return `${row.hostAlias}\u0000${row.cwd}`;
+  }
+
+  chooseConnection(row: HomeDirectory, event: Event): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.menu.open(event.currentTarget as HTMLElement, [
+      { heading: `New session on ${row.hostAlias}` },
+      ...row.eligible.map((runtime) => {
+        const info = runtime.agentInfo();
+        const hint = info ? (info.title ?? info.name) : runtime.status();
+        return {
+          label: runtime.config.name,
+          hint,
+          icon: 'plus',
+          action: () => void this.router.navigate(['/c', runtime.id, 'd', row.cwd, 'new']),
+        };
+      }),
+    ]);
   }
 
   private runtimeOf(connId: string): ConnectionRuntime | undefined {
