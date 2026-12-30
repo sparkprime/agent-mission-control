@@ -41,7 +41,7 @@
  * creation in a new tab.
  *
  * **On a phone** the title, actions menu and new-session link share the first
- * row. The second pairs the activity label with the transcript controls.
+ * row. The second shows activity and cost beside the transcript controls.
  */
 import { Location, NgTemplateOutlet } from '@angular/common';
 import {
@@ -126,9 +126,6 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
           </div>
         </div>
       }
-      @if (costLabel()) {
-        <span class="cost-label mono" [title]="costTitle()">{{ costLabel() }}</span>
-      }
       <button type="button" class="icon-btn" aria-label="Session actions" (click)="menu($event)">
         <app-icon name="more" [size]="16" />
       </button>
@@ -141,6 +138,9 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
         <app-icon name="plus" [size]="16" />
       </a>
       <div class="header-status">
+        @if (costLabel(); as cost) {
+          <span class="cost-label mono" [title]="costTitle()">{{ cost }}</span>
+        }
         <span class="pill" [class]="pillClass()" [title]="pillTitle()" aria-live="polite">
           @switch (pillClass()) {
             @case ('run') {
@@ -321,8 +321,7 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
         font-size: 16px;
       }
       .chip.sub,
-      .usage,
-      .cost-label {
+      .usage {
         display: none;
       }
       .header-status {
@@ -332,8 +331,13 @@ import { formatCost, relativeTime, stopReasonLabel } from '../../../ui/format';
         gap: 6px;
       }
       .pill {
+        order: -1;
         flex: 0 1 auto;
         min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .cost-label {
+        max-width: 10ch;
         overflow-wrap: anywhere;
       }
       .header-tools {

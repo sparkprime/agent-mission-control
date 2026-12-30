@@ -194,8 +194,8 @@ test.describe('on a phone', () => {
     await expect(drawer).toBeHidden();
     const session = new SessionPage(page);
     await expect(session.composer.textarea).toBeEditable();
-    // Title and session actions share the first row. The visible status
-    // label and all transcript controls share the second, even at 320px.
+    // Title and session actions share the first row. Status, cost and all
+    // transcript controls share the second, even at 320px.
     const title = (await session.renameButton.boundingBox())!;
     const actions = (await session.actionsButton.boundingBox())!;
     const newSession = (await session.newSessionLink.boundingBox())!;
@@ -210,8 +210,14 @@ test.describe('on a phone', () => {
     const controls = page.locator('app-session-header').getByRole('group', {
       name: 'Transcript controls',
     });
+    await expect(session.costLabel).toHaveText(/^\$\d+\.\d\d$/);
+    await expect(session.costLabel).toBeInViewport({ ratio: 1 });
+    const cost = (await session.costLabel.boundingBox())!;
     const tools = (await controls.boundingBox())!;
-    expect(label.x + label.width).toBeLessThan(tools.x);
+    expect(label.x + label.width).toBeLessThan(cost.x);
+    expect(cost.x + cost.width).toBeLessThan(tools.x);
+    expect(cost.y).toBeGreaterThan(tools.y);
+    expect(cost.y + cost.height).toBeLessThan(tools.y + tools.height);
     expect(label.y).toBeGreaterThan(tools.y);
     expect(label.y + label.height).toBeLessThan(tools.y + tools.height);
     await expect(controls).toBeInViewport({ ratio: 1 });
