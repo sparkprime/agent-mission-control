@@ -130,7 +130,11 @@ test.describe('opening a session', () => {
     expect(agent.log.count('session/resume')).toBe(2);
   });
 
-  test('a new session in a project creates exactly one session', async ({ page, agent }) => {
+  test('a new v2 session can take its first prompt without resuming', async ({
+    page,
+    agent,
+    allow,
+  }) => {
     await seed(page, agent);
     await page.goto('/');
     const rail = new Rail(page);
@@ -148,6 +152,21 @@ test.describe('opening a session', () => {
     await expect(project.sessions.locator('a.session-row.active')).toContainText('Untitled');
     await settled(page, agent);
     expect(agent.log.count('session/new', mark)).toBe(1);
+    expect(agent.log.count('session/resume', mark)).toBe(0);
+
+    await session.composer.send_('the first prompt');
+    await session.permission.option('Allow once').click();
+    await expect(session.composer.send).toBeVisible();
+    await settled(page, agent);
+    const prompt = agent.log.entries().find((entry) => entry.method === 'session/prompt');
+    expect(prompt?.params).toMatchObject({ idempotencyKey: expect.any(String) });
+    expect(agent.log.count('session/resume', mark)).toBe(0);
+
+    allow.socketClose();
+    await page.reload();
+    await expect(new Transcript(page).userMessage('the first prompt')).toBeVisible();
+    await settled(page, agent);
+    expect(agent.log.count('session/resume', mark)).toBe(1);
   });
 
   test("the header's + starts the next session in the open session's project", async ({

@@ -3,7 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 import { seed } from '../support/seed';
 import type { FakeAgentServer } from '../fake-agent/server';
 import type { Profile } from '../fake-agent/wire';
-import { SessionPage } from '../pages/session';
+import { SessionPage, Transcript } from '../pages/session';
 import { openSeededSession } from '../pages/flows';
 import { picker } from '../pages/picker';
 import { Rail } from '../pages/rail';
@@ -210,14 +210,27 @@ test.describe('config and commands', () => {
     await expect(model).toHaveText(/Opus 4/);
     await settled(page, agent);
     const mark = agent.log.mark();
-    await newSessionInOpenProject(page, agent);
+    agent.faults.delay('session/set_config_option', 2500, { once: true });
+    const opening = newSessionInOpenProject(page, agent);
+    await expect.poll(() => agent.log.count('session/set_config_option', mark)).toBe(1);
+    const call = lastCall(agent, 'session/set_config_option');
+    const { sessionId } = call?.params as { sessionId: string };
+    agent.push(sessionId, {
+      sessionUpdate: 'agent_message',
+      messageId: 'creation-message',
+      content: [{ type: 'text', text: 'Arrived before the session page opened' }],
+    });
+    await opening;
     // The create itself reported the agent's default; the remembered model
     // was sent right after it, so the session is born on Opus 4.
     expect(agent.log.count('session/new', mark)).toBe(1);
-    const call = lastCall(agent, 'session/set_config_option');
     expect(call?.params).toMatchObject({ configId: 'model', value: 'claude-opus-4' });
     await expect(picker(page).pill(/^Model:/)).toHaveText(/Opus 4/);
+    await expect(
+      new Transcript(page).agentMessage('Arrived before the session page opened'),
+    ).toBeVisible();
     await settled(page, agent);
+    expect(agent.log.count('session/resume', mark)).toBe(0);
   });
 
   test('a remembered model the agent no longer offers is dropped, not applied', async ({

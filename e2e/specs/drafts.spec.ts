@@ -57,7 +57,10 @@ test.describe('drafts', () => {
     expect(agent.log.count('session/delete')).toBe(0);
   });
 
-  test('leaving a draftless empty session deletes it on the agent', async ({ page, agent }) => {
+  test('leaving a draftless session deletes it after replay confirms it is empty', async ({
+    page,
+    agent,
+  }) => {
     await seed(page, agent);
     await page.goto('/');
     const rail = new Rail(page);
@@ -68,11 +71,14 @@ test.describe('drafts', () => {
     const session = new SessionPage(page);
     await session.composer.textarea.waitFor({ state: 'visible' });
     await expect(project.sessionRow('Untitled')).toBeVisible();
-    // A draft saved the last test's session; without one, the empty session
-    // this tab created is deleted on leave ('deleteEmptySessions: always' is
-    // the seeded preference), its row going with it.
     const seeded = conn.project('agent-mission-control');
     await seeded.expand();
+    await seeded.sessionRow('Fix auth bug').click();
+    await expect(session.crumb('Fix auth bug')).toBeVisible();
+    // The first open did not replay, so nothing proved the agent held no history.
+    expect(agent.log.count('session/delete')).toBe(0);
+    await project.sessionRow('Untitled').click();
+    await expect(session.composer.textarea).toBeEditable();
     await seeded.sessionRow('Fix auth bug').click();
     await expect(session.crumb('Fix auth bug')).toBeVisible();
     await settled(page, agent);

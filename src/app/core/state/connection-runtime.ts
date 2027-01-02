@@ -281,6 +281,7 @@ export class ConnectionRuntime {
    */
   private readonly agentListedSessions = new Set<string>();
   private readonly sessionSubs = new Map<string, SessionSubscription>();
+  private readonly creationListeners = new Map<string, (event: SessionEvent) => void>();
   /**
    * Requests the agent is waiting on, per session, for views that are not
    * showing them: ones that arrived with no subscriber, and ones a discarded
@@ -556,6 +557,7 @@ export class ConnectionRuntime {
   private dispatchEvent(event: TaggedSessionEvent): void {
     const sub = this.sessionSubs.get(event.sessionId);
     if (sub) sub.onEvent(event);
+    this.creationListeners.get(event.sessionId)?.(event.event);
     if (event.event.t === 'info') this.applyInfoUpdate(event.sessionId, event.event);
     else this.applyActivityEvent(event.sessionId, event.event, sub);
     this.subagents.observe(event, sub !== undefined);
@@ -935,6 +937,7 @@ export class ConnectionRuntime {
     this.connectFailure.set(null);
     this.subagents.clearReplays();
     this.heldRequests.clear();
+    this.creationListeners.clear();
     this.demoteUnobservableActivity();
     this.activityRevision.update((v) => v + 1);
     const adapter = this.adapterInternal();
@@ -1177,6 +1180,15 @@ export class ConnectionRuntime {
   }
 
   // -- session subscriptions --------------------------------------------------
+
+  /** Listen between creation and the first view, without taking over held requests. */
+  onCreatedSessionEvent(sessionId: string, listener: (event: SessionEvent) => void): () => void {
+    this.creationListeners.set(sessionId, listener);
+    return () => {
+      if (this.creationListeners.get(sessionId) === listener)
+        this.creationListeners.delete(sessionId);
+    };
+  }
 
   subscribeSession(sessionId: string, sub: SessionSubscription): () => void {
     this.sessionSubs.set(sessionId, sub);

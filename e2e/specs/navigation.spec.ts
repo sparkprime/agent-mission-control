@@ -13,7 +13,7 @@ import { openSeededSession } from '../pages/flows';
  * unknown/deleted sessions.
  */
 test.describe('navigation and tabs', () => {
-  test('browser Back from a new empty session returns home and deletes it when confirmed', async ({
+  test('browser Back from a fresh v2 session returns home without asking to delete it', async ({
     page,
     agent,
   }) => {
@@ -37,10 +37,10 @@ test.describe('navigation and tabs', () => {
     await settled(page, agent);
 
     expect(agent.log.count('session/new')).toBe(1);
-    expect(confirmations).toEqual(['Delete this empty session?']);
-    expect(agent.log.count('session/delete')).toBe(1);
+    expect(confirmations).toEqual([]);
+    expect(agent.log.count('session/delete')).toBe(0);
     await expect(page).toHaveURL(homeUrl);
-    await expect(home.recent.filter({ hasText: 'Untitled' })).toHaveCount(0);
+    await expect(home.recent.filter({ hasText: 'Untitled' })).toBeVisible();
   });
 
   test('back and forward move between open sessions', async ({ page, agent }) => {

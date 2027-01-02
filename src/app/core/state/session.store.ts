@@ -29,7 +29,7 @@ import type {
   SubagentAssociation,
   TaggedSessionEvent,
 } from '../acp/model/types';
-import { rpcErrorDetail } from '../acp/protocol/agent';
+import { rpcErrorDetail, type SessionApi } from '../acp/protocol/agent';
 import { RpcError } from '../acp/transport/wire';
 import { ConnectionService } from './connection.service';
 import type { ConnectionRuntime } from './connection-runtime';
@@ -39,6 +39,18 @@ import { PersistenceStore } from '../persistence/local-storage';
 
 /** How long "Stopping…" waits on a cancel whose outcome this tab cannot observe. */
 const STOP_GRACE_MS = 3000;
+/** If the handoff would keep more live updates, the first open replays instead. */
+const MAX_CREATION_EVENTS = 256;
+
+interface NewSessionHandoff {
+  connection: ConnectionRuntime;
+  api: SessionApi;
+  sessionId: string;
+  cwd: string;
+  events: SessionEvent[];
+  unsubscribe: () => void;
+  ready: boolean;
+}
 
 export interface OpenSession {
   connection: ConnectionRuntime;
@@ -114,6 +126,7 @@ export class SessionStore {
 
   private stopGrace: ReturnType<typeof setTimeout> | undefined;
   private readonly locallyCreated = new Set<string>();
+  private newSessionHandoff: NewSessionHandoff | undefined;
   /** Session ids this tab's delete actions have removed on the agent. */
   private readonly deletedSessionIds = new Set<string>();
   private generation = 0;
@@ -254,6 +267,20 @@ export class SessionStore {
     cwd: string,
     previous?: OpenSession,
   ): Promise<void> {
+    const handoff = this.newSessionHandoff;
+    const fromCreation =
+      !previous && handoff?.connection === connection && handoff.sessionId === sessionId;
+    if (fromCreation) {
+      this.newSessionHandoff = undefined;
+      handoff.unsubscribe();
+    }
+    const useCreation =
+      fromCreation &&
+      handoff.ready &&
+      handoff.cwd === cwd &&
+      connection.status() === 'ready' &&
+      connection.sessionApi() === handoff.api &&
+      handoff.events.length < MAX_CREATION_EVENTS;
     const visible = previous?.model.replayed() ? previous : undefined;
     this.openError.set(null);
     // The cached usage report seeds the model; the agent's own reports,
@@ -265,7 +292,7 @@ export class SessionStore {
     // that ended while away carries its stop reason, and one the connection
     // cannot observe (v1 after a socket drop) opens honestly `unknown`.
     // Whatever the agent re-reports overwrites it.
-    const knownActivity = connection.activityOf(sessionId);
+    const knownActivity = useCreation ? undefined : connection.activityOf(sessionId);
     if (knownActivity) {
       model.apply({
         t: 'activity',
@@ -306,6 +333,15 @@ export class SessionStore {
     open.unsubscribe = this.attach(open, () => {
       void this.openWithCwd(connection, sessionId, cwd, this.current() ?? undefined);
     });
+
+    if (useCreation) {
+      // The session is already active on this socket. These are live updates,
+      // and their absence is not a history check for leave-cleanup.
+      model.publishReplay();
+      for (const event of handoff.events) this.applySessionEvent(open, event);
+      this.reattachHeld(open);
+      return;
+    }
 
     const stillOpening = () => (this.reopening ?? this.current()) === open;
     const fail = (title: string, detail?: string) => {
@@ -428,9 +464,8 @@ export class SessionStore {
   }
 
   /**
-   * Create a session and return its id. The caller then navigates to it:
-   * `open` skips the load for an id created here (the model is empty), unless
-   * the agent can reopen sessions.
+   * Create a session and return its id. A v2 session can hand its initial
+   * state and live updates to the first view on this connection.
    */
   async startNew(connId: string, cwd: string): Promise<string | null> {
     this.openError.set(null);
@@ -448,6 +483,38 @@ export class SessionStore {
       const result = await api.create({ cwd });
       if (!result.sessionId) throw new Error('The agent returned no session id');
       this.locallyCreated.add(result.sessionId);
+      this.newSessionHandoff?.unsubscribe();
+      this.newSessionHandoff = undefined;
+      let handoff: NewSessionHandoff | undefined;
+      let recordConfig: ((options: ConfigOption[]) => void) | undefined;
+      if (connection.capabilities()?.protocolVersion === 2 && connection.sessionApi() === api) {
+        const activity = connection.activityOf(result.sessionId);
+        const events: SessionEvent[] = [
+          {
+            t: 'activity',
+            state: activity?.state ?? 'idle',
+            stopReason: activity?.stopReason,
+            background: activity?.background,
+          },
+          { t: 'config', options: result.configOptions ?? [] },
+          { t: 'commands', commands: result.commands ?? [] },
+        ];
+        const recordEvent = (event: SessionEvent) => {
+          if (events.length < MAX_CREATION_EVENTS) events.push(event);
+        };
+        const unsubscribe = connection.onCreatedSessionEvent(result.sessionId, recordEvent);
+        handoff = {
+          connection,
+          api,
+          sessionId: result.sessionId,
+          cwd: cwd.trim(),
+          events,
+          unsubscribe,
+          ready: false,
+        };
+        this.newSessionHandoff = handoff;
+        recordConfig = (options) => recordEvent({ t: 'config', options });
+      }
       connection.addLocalSession({
         sessionId: result.sessionId,
         cwd,
@@ -457,7 +524,14 @@ export class SessionStore {
       // The create response says what the agent offers, so the remembered
       // model is applied before the caller navigates: the session is born
       // on it, not switched to it.
-      await this.applyRememberedModels(connection, result.sessionId, result.configOptions ?? []);
+      await this.applyRememberedModels(
+        connection,
+        api,
+        result.sessionId,
+        result.configOptions ?? [],
+        recordConfig,
+      );
+      if (handoff) handoff.ready = true;
       return result.sessionId;
     } catch (err) {
       this.openError.set({
@@ -519,8 +593,10 @@ export class SessionStore {
    */
   private async applyRememberedModels(
     connection: ConnectionRuntime,
+    api: SessionApi,
     sessionId: string,
     options: ConfigOption[],
+    recordConfig?: (options: ConfigOption[]) => void,
   ): Promise<void> {
     const picks = this.connections.cachedRecentModels(connection.id);
     if (picks.length === 0) return;
@@ -532,14 +608,13 @@ export class SessionStore {
       return offeredValues(option)?.has(pick.value) ?? true;
     });
     if (alive.length !== picks.length) this.connections.persistRecentModels(connection.id, alive);
-    const api = connection.sessionApi();
-    if (!api) return;
     for (const option of models) {
       const pick = alive.find((p) => p.configId === option.configId);
       if (!pick || option.currentValue === pick.value) continue;
       if (offeredValues(option)?.has(pick.value) !== true) continue;
       try {
-        await api.setConfigOption(sessionId, option.configId, pick.value);
+        const result = await api.setConfigOption(sessionId, option.configId, pick.value);
+        if (result.configOptions) recordConfig?.(result.configOptions);
       } catch {
         // The agent refused the remembered model: the session keeps the
         // agent's default. The pick stays for the picker, which shows only
@@ -943,23 +1018,7 @@ export class SessionStore {
       reopen();
     });
     const unsubSession = open.connection.subscribeSession(open.sessionId, {
-      onEvent: (tagged: TaggedSessionEvent) => {
-        this.handleUserEcho(open, tagged.event);
-        open.model.apply(tagged.event);
-        if (tagged.event.t === 'usage') this.cacheUsage(open, tagged.event);
-        if (
-          tagged.event.t === 'activity' &&
-          (tagged.event.state === 'idle' || tagged.event.state === 'unknown')
-        ) {
-          this.stopping.set(false);
-        }
-        if (
-          tagged.event.t === 'activity' &&
-          (tagged.event.state === 'running' || tagged.event.state === 'requires_action')
-        ) {
-          this.suspectedBusy.set(false);
-        }
-      },
+      onEvent: (tagged: TaggedSessionEvent) => this.applySessionEvent(open, tagged.event),
       onRequest: (request) => open.model.addPending(request),
       onRequestCancelled: (requestId) => {
         open.model.removePending(requestId);
@@ -980,6 +1039,21 @@ export class SessionStore {
       unsubClosed();
       unsubReconnected();
     };
+  }
+
+  private applySessionEvent(open: OpenSession, event: SessionEvent): void {
+    this.handleUserEcho(open, event);
+    open.model.apply(event);
+    if (event.t === 'usage') this.cacheUsage(open, event);
+    if (event.t === 'activity' && (event.state === 'idle' || event.state === 'unknown')) {
+      this.stopping.set(false);
+    }
+    if (
+      event.t === 'activity' &&
+      (event.state === 'running' || event.state === 'requires_action')
+    ) {
+      this.suspectedBusy.set(false);
+    }
   }
 
   /**

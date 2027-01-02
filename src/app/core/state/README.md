@@ -1,6 +1,6 @@
 # core/state
 
-Everything the UI knows about connections and sessions. It sits on the protocol layer's `AgentAdapter`: a negotiated connection that exposes a `SessionApi`, a capability set and a normalised, version-independent `SessionEvent` stream. Nothing here knows a wire format or which ACP version was negotiated, so there is no protocol logic in this directory. Features reach an agent only through it.
+Everything the UI knows about connections and sessions. It sits on the protocol layer's `AgentAdapter`: a negotiated connection that exposes a `SessionApi`, a capability set and a normalised, version-independent `SessionEvent` stream. The adapter handles the wire format. Features reach an agent only through this state layer.
 
 ## What lives where
 
@@ -30,6 +30,8 @@ State is held in signals, and components read them. They change it only through 
 3. Load the session with replay. Replayed events are applied to plain objects, not signals.
 4. When the load completes, publish the model in one step and move to phase `ready`. A long history costs one render, not one per event (`docs/decisions/fine-grained-signals.md`).
 5. Later events apply live, one signal each.
+
+On the first open after a v2 `session/new`, the view can use the creation response and live updates captured on the same connection. This handoff avoids a replay before the first prompt. If the connection or the complete handoff is no longer available, opening uses replay. A first open without replay is not evidence for empty-session cleanup.
 
 When the socket drops, the runtime moves to `reconnecting` and the open session to `disconnected`. The rail keeps its session list during retry backoff; it drops the list on terminal failure or disable. Automatic recovery does not need another full listing. The last complete transcript stays mounted while the replacement model buffers replay, and sending stays disabled until that model is ready. The last handshake — version and capabilities — is remembered through the outage, so nothing the agent offered — image attachments among them — is withdrawn by a mere disconnect: a disconnect is a status, not a teardown. A successful replay publishes the replacement in one step. Entity keys let the view keep its rows and scroll position. A failed replay leaves the last complete transcript visible; a truncated replay is discarded and retried on the next connection. Through all of it the session itself is untouchable: `release` deletes on leave only a session whose emptiness is attested (`cleanup`) — a pending or failed open, or a resume without history, says nothing about what the agent holds.
 
