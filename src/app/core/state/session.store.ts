@@ -1039,8 +1039,10 @@ export class SessionStore {
 }
 
 function describeError(err: unknown): string {
-  if (err instanceof RpcError) return `${err.message} (code ${err.code})`;
-  return err instanceof Error ? err.message : String(err);
+  if (!(err instanceof RpcError)) return err instanceof Error ? err.message : String(err);
+  const summary = `${err.message} (code ${err.code})`;
+  const detail = rpcErrorDetail(err);
+  return detail && detail !== err.message ? `${summary} — ${detail}` : summary;
 }
 
 function describeCreateError(err: unknown): string {

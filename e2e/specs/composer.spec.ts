@@ -216,12 +216,18 @@ test.describe('composer and turns', () => {
 
   test('a failed prompt surfaces inline only in its session', async ({ page, agent }) => {
     await seed(page, agent);
-    agent.faults.error('session/prompt', { code: -32603, message: 'Internal error' });
+    agent.faults.error('session/prompt', {
+      code: -32603,
+      message: 'Internal error',
+      data: { details: 'thread/items/list is not supported yet' },
+    });
     await page.goto('/');
     await openSeededSession(page, agent);
     const session = new SessionPage(page);
     await session.composer.send_('this will fail');
-    await expect(session.composer.sendErrorBadge).toHaveText('Internal error (code -32603)');
+    await expect(session.composer.sendErrorBadge).toHaveText(
+      'Internal error (code -32603) — thread/items/list is not supported yet',
+    );
 
     await session.newSessionLink.click();
     await expect(session.crumb('Untitled')).toBeVisible();

@@ -26,7 +26,12 @@ export type Unsubscribe = () => void;
 /** Some agents put an additional message or error name in the optional RPC data. */
 export function rpcErrorDetail(error: RpcError): string | null {
   const data = asObject(error.data);
-  return asString(error.data) ?? asString(data?.message) ?? asString(data?.errorName);
+  return (
+    asString(error.data) ??
+    asString(data?.message) ??
+    asString(data?.errorName) ??
+    asString(data?.details)
+  );
 }
 
 /**
