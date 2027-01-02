@@ -23,6 +23,10 @@ async function openLongSession(
 ): Promise<{ session: SessionPage; transcript: Transcript; rail: Rail }> {
   await seed(page, agent);
   await page.goto('/');
+  // On a phone the rail lives behind the Sessions drawer.
+  if ((page.viewportSize()?.width ?? 0) <= 900) {
+    await page.getByRole('button', { name: 'Show sessions' }).tap();
+  }
   const rail = new Rail(page);
   const conn = rail.connection('fake-v2');
   await conn.expand();
@@ -121,6 +125,47 @@ test.describe('transcript scrolling', () => {
 
     // The reading position survived, restored by entity key.
     await expect.poll(() => transcript.firstVisibleKey()).toBe(anchor);
+    await settled(page, agent);
+  });
+});
+
+test.describe('transcript scrolling with the keyboard up', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('a short swipe up ends the follow, and keyboard nudges hold the view', async ({
+    page,
+    agent,
+    allow,
+  }) => {
+    // A 26-turn replay is legitimately heavy: budgets as observed.
+    allow.longTasks({ perTaskMs: 2_000, totalMs: 30_000 });
+    const { session, transcript } = await openLongSession(page, agent);
+
+    // Focus the composer, then raise the keyboard. Headless Chromium has
+    // no keyboard, so the spec drives what the shell follows instead:
+    // visual-viewport resizes. The pane left for the transcript is shorter
+    // than the 48px follow band, and the view still tracks the bottom.
+    await session.composer.textarea.tap();
+    await page.setViewportSize({ width: 390, height: 440 });
+    await expect.poll(() => transcript.atBottom()).toBe(true);
+
+    // A short swipe up — the most a reader of the squeezed pane makes, and
+    // well inside the follow band. It must disengage the follow, not merely
+    // displace it: the pill shows, and the view is off the bottom to stay.
+    await transcript.scroll.evaluate((el) => (el.scrollTop -= 30));
+    await expect.poll(() => transcript.atBottom()).toBe(false);
+    await expect(transcript.jumpToLatest).toBeVisible();
+
+    // The keyboard resizes again (a candidate bar, an orientation nudge):
+    // what used to snap a swipe inside the band back to the bottom.
+    await page.setViewportSize({ width: 390, height: 432 });
+    await expect.poll(() => transcript.atBottom()).toBe(false);
+    await expect(transcript.jumpToLatest).toBeVisible();
+
+    // Coming back down re-arms the follow.
+    await transcript.jumpToLatest.tap();
+    await expect.poll(() => transcript.atBottom()).toBe(true);
+    await expect(transcript.jumpToLatest).toBeHidden();
     await settled(page, agent);
   });
 });

@@ -19,9 +19,13 @@
  *
  * **Sticking to the bottom.** While the reader is within 48px of the bottom the
  * view follows growth: new entities, streamed text, expansions, a taller
- * composer. Anything that grows the content counts, so a `ResizeObserver` does
- * the following, not the entity count. Scrolled up, nothing moves; a "Jump to
- * latest" pill appears with a count of entities that arrived meanwhile.
+ * composer, a pane the on-screen keyboard resizes. Anything that resizes the
+ * content counts, so a `ResizeObserver` does the following, not the entity
+ * count. A move up disengages the follow however small — with the keyboard up
+ * the pane can be shorter than the 48px band, and a swipe inside it must not
+ * stay armed for the next keyboard resize to snap the view back down. Scrolled
+ * up, nothing moves; a "Jump to latest" pill appears with a count of entities
+ * that arrived meanwhile, and coming back within 48px of the bottom re-arms.
  *
  * **Anchor across replays.** Opening a session, or reconnecting, replaces the
  * model wholesale. During navigation the briefly empty DOM can clamp scroll;
@@ -761,18 +765,27 @@ export class Transcript implements OnDestroy {
     const movedUp = el.scrollTop < this.lastScrollTop;
     this.lastScrollTop = el.scrollTop;
     if (this.restoring) return;
-    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const bottom = gap < 48;
     // A pinned view that did not move up is not one the reader left: content
     // grew between our own scroll to the bottom and this event's
     // measurement, and the resize observer pins it again. Only a move up
-    // unpins.
+    // unpins — however small: with the on-screen keyboard up the pane can be
+    // shorter than the 48px follow band, and a short swipe inside the band
+    // must still disengage the follow, or the next keyboard resize snaps the
+    // view back to the bottom. A move up never re-arms it either; only coming
+    // back down into the band does. The 1px floor keeps sub-pixel rounding
+    // at the exact bottom from reading as a swipe.
     if (!bottom && this.atBottom() && !movedUp) return;
-    this.atBottom.set(bottom);
+    this.atBottom.set(movedUp && gap > 1 ? false : bottom);
     if (bottom) this.unseen.set(0);
     const key = this.firstVisibleKey();
     // Only a real key stashes: the scroll a model swap causes lands
-    // on an emptied DOM, and must not overwrite the position.
-    if (key) this.positions.set(this.model().sessionId, { atBottom: bottom, anchor: key });
+    // on an emptied DOM, and must not overwrite the position. What is
+    // stashed is the live pin state, not the band: a swipe that disengaged
+    // the follow inside the band must not read back as at the bottom when
+    // the session is reopened.
+    if (key) this.positions.set(this.model().sessionId, { atBottom: this.atBottom(), anchor: key });
   }
 
   scrollToBottom(): void {
