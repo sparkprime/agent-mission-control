@@ -1,10 +1,11 @@
 /**
  * The message input, with its toolbar (attach, the config bar, send or stop).
  *
- * **Sending.** Enter sends and Shift+Enter inserts a newline; with the
- * `enterToSend` preference off the roles swap. Ctrl/Cmd+Enter sends either
- * way. The draft text and its queued images are kept per session in
- * `DraftStore` (`core/state/drafts.ts`): the text in the shared document, so
+ * **Sending.** On desktop, Enter sends and Shift+Enter inserts a newline by
+ * default. With `enterToSend` off, Enter inserts a newline. Ctrl/Cmd+Enter sends
+ * in either desktop mode. On touch-first devices, Enter inserts a newline
+ * and the Send button submits. The draft text and its queued images are kept
+ * per session in `DraftStore` (`core/state/drafts.ts`): the text in the shared document, so
  * a reload keeps it and another tab sees it; the images in this tab's memory,
  * so unloading with any queued asks before dropping them. A prompt is the
  * draft as one text block followed by the image blocks, and is cleared as
@@ -56,6 +57,7 @@
  * an agent that accepts them but runs a text-only model answers with an error
  * or a refusal, shown as it arrives.
  */
+import { BreakpointObserver } from '@angular/cdk/layout';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -67,6 +69,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import type { ContentBlock, ImageBlock } from '../../../core/acp/model/types';
 import type { SessionModel } from '../../../core/state/session.model';
 import { DraftStore, type Attachment } from '../../../core/state/drafts';
@@ -433,6 +436,9 @@ export class Composer {
   private readonly sessionStore = inject(SessionStore);
   private readonly drafts = inject(DraftStore);
   private readonly persistence = inject(PersistenceStore);
+  private readonly coarsePointer = toSignal(
+    inject(BreakpointObserver).observe('(pointer: coarse)'),
+  );
 
   private readonly textarea = viewChild<ElementRef<HTMLTextAreaElement>>('textarea');
   private readonly fileInput = viewChild<ElementRef<HTMLInputElement>>('fileInput');
@@ -568,7 +574,7 @@ export class Composer {
     if (this.commands().length > 0) parts.push('/ for commands');
     if (!this.compact() && this.imagesAllowed()) parts.push('paste images');
     const base = parts.join('  ·  ');
-    return this.compact() || this.persistence.prefs().enterToSend
+    return this.compact() || this.coarsePointer()?.matches || this.persistence.prefs().enterToSend
       ? base
       : `${base}  (Enter inserts a line; Ctrl+Enter sends)`;
   });
@@ -628,19 +634,14 @@ export class Composer {
         return;
       }
     }
-    const enterToSend = this.persistence.prefs().enterToSend;
-    if (event.key === 'Enter') {
-      const plain = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
-      if ((enterToSend && plain) || (!enterToSend && (event.ctrlKey || event.metaKey))) {
+    if (event.key === 'Enter' && !this.coarsePointer()?.matches) {
+      const sendShortcut = event.ctrlKey || event.metaKey;
+      const plain = !sendShortcut && !event.shiftKey && !event.altKey;
+      if (sendShortcut || (plain && this.persistence.prefs().enterToSend)) {
         event.preventDefault();
         this.send();
         return;
       }
-    }
-    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-      event.preventDefault();
-      this.send();
-      return;
     }
     if (event.key === 'Escape' && this.stoppable()) {
       event.preventDefault();

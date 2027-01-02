@@ -136,7 +136,7 @@ export interface DisplayPreferences {
   density: 'comfortable' | 'compact';
   collapseThinking: boolean;
   collapseToolCalls: boolean;
-  /** `true`: Enter sends, Shift+Enter newline. `false`: the reverse. */
+  /** Desktop only: `true` makes Enter send; `false` lets it insert a newline. */
   enterToSend: boolean;
   /**
    * What to do with a never-prompted, empty session this tab created, on

@@ -1,7 +1,8 @@
 import { test, expect, settled } from '../fixtures';
 import { seed } from '../support/seed';
-import { SessionPage } from '../pages/session';
+import { SessionPage, SettingsPage } from '../pages/session';
 import { openSeededSession } from '../pages/flows';
+import { LandingPage } from '../pages/landing';
 
 /**
  * Keyboard: Enter / Ctrl+Enter modes, Esc closing the popover before
@@ -32,8 +33,11 @@ test.describe('keyboard', () => {
   });
 
   test('Ctrl+Enter sends when Enter is set to newline', async ({ page, agent }) => {
-    await seed(page, agent, { prefs: { enterToSend: false } });
-    await page.goto('/');
+    await seed(page, agent);
+    await page.goto('/settings');
+    const enterToSend = new SettingsPage(page).enterToSendCheckbox;
+    await expect(enterToSend).toBeChecked();
+    await enterToSend.uncheck();
     await openSeededSession(page, agent);
     const session = new SessionPage(page);
     const composer = session.composer;
@@ -89,5 +93,36 @@ test.describe('keyboard', () => {
     await expect.poll(focused).toBe(false);
     await settled(page, agent);
     void session;
+  });
+});
+
+test.describe('touch-first keyboard', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('Enter inserts a newline and the Send button submits', async ({ page, agent }) => {
+    await seed(page, agent);
+    await page.goto('/');
+    await new LandingPage(page).recent.filter({ hasText: 'Fix auth bug' }).first().tap();
+    const session = new SessionPage(page);
+    const composer = session.composer;
+    const mark = agent.log.mark();
+    await composer.type('first line');
+    await composer.textarea.press('Enter');
+    await expect(composer.textarea).toHaveValue('first line\n');
+    expect(agent.log.count('session/prompt', mark)).toBe(0);
+    await composer.send.tap();
+    await session.permission.option('Allow once').tap();
+    await expect(composer.send).toBeVisible();
+    await settled(page, agent);
+    expect(agent.log.count('session/prompt', mark)).toBe(1);
+  });
+
+  test('Settings hides the Enter-to-send preference', async ({ page, agent }) => {
+    await seed(page, agent);
+    await page.goto('/settings');
+    const settings = new SettingsPage(page);
+    await expect(settings.heading).toBeVisible();
+    await expect(settings.enterToSendCheckbox).toBeHidden();
+    await settled(page, agent);
   });
 });

@@ -1,4 +1,7 @@
+/** The routed Settings screen and its persisted display preferences. */
+import { BreakpointObserver } from '@angular/cdk/layout';
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { PersistenceStore, type DisplayPreferences } from '../../core/persistence/local-storage';
 import { HighlightService } from '../../ui/highlight';
 import { ConnectionManager } from '../connections/connection-manager';
@@ -72,14 +75,16 @@ import { ConnectionManager } from '../connections/connection-manager';
           />
           <span>Collapse tool calls by default</span>
         </label>
-        <label class="check">
-          <input
-            type="checkbox"
-            [checked]="prefs().enterToSend"
-            (change)="set('enterToSend', $any($event.target).checked)"
-          />
-          <span>Enter sends the message (Shift+Enter for a newline)</span>
-        </label>
+        @if (!coarsePointer()?.matches) {
+          <label class="check">
+            <input
+              type="checkbox"
+              [checked]="prefs().enterToSend"
+              (change)="set('enterToSend', $any($event.target).checked)"
+            />
+            <span>Enter sends the message (Shift+Enter for a newline)</span>
+          </label>
+        }
         <label class="field">
           <span class="label-text">Empty sessions left behind</span>
           <select
@@ -168,6 +173,9 @@ export class SettingsPage {
   private readonly persistence = inject(PersistenceStore);
   private readonly highlight = inject(HighlightService);
 
+  protected readonly coarsePointer = toSignal(
+    inject(BreakpointObserver).observe('(pointer: coarse)'),
+  );
   readonly prefs = this.persistence.prefs;
 
   constructor() {
