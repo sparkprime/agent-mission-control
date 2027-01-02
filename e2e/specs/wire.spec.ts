@@ -902,6 +902,28 @@ test.describe('wire semantics (via push)', () => {
   });
 });
 
+for (const profile of ['v1', 'v2'] as const) {
+  test(`draft token usage is ignored on ${profile}`, async ({ page, agent }) => {
+    await seed(page, agent, { connections: [{ profile }] });
+    await page.goto('/');
+    await openSeededSession(page, agent, { profile });
+    const { sessionId } = await currentSession(page);
+
+    agent.push(sessionId, {
+      sessionUpdate: 'token_usage',
+      usage: { totalTokens: 10_413, inputTokens: 10_399, outputTokens: 14 },
+    });
+    agent.push(sessionId, {
+      sessionUpdate: 'usage_update',
+      used: 100_000,
+      size: 200_000,
+    });
+    await expect(new SessionPage(page).usageMeter).toHaveAttribute('aria-valuenow', '50');
+    expect(await page.locator('app-unknown-entity').count()).toBe(0);
+    await settled(page, agent);
+  });
+}
+
 /**
  * The same wire semantics through the v1 adapter, for the translation branches
  * that only exist there (`normalizeV1Commands`, the v1 config-option state,

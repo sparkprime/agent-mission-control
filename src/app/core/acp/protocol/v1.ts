@@ -394,6 +394,9 @@ export class V1Adapter extends BaseAdapter {
         if ('updatedAt' in update) event.updatedAt = asString(update.updatedAt);
         return event;
       }
+      case 'token_usage':
+        // Ignore draft per-call counts; the context meter uses usage_update.
+        return null;
       case 'usage_update': {
         const used = typeof update.used === 'number' ? update.used : 0;
         const size = typeof update.size === 'number' ? update.size : 0;
