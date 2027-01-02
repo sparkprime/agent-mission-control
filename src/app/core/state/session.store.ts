@@ -101,7 +101,7 @@ export class SessionStore {
   readonly suspectedBusy = signal(false);
   /** Config option currently being applied. */
   readonly pendingOption = signal<string | null>(null);
-  /** Sent-prompt failures shown inline. */
+  /** Prompt and configuration failures shown inline for the current session. */
   readonly sendError = signal<string | null>(null);
   /** `session/set_title` in flight. */
   readonly renaming = signal(false);
@@ -609,6 +609,7 @@ export class SessionStore {
   release(): void {
     const open = this.current();
     if (!open) return;
+    this.sendError.set(null);
     const subscribed = this.reopening ?? open;
     this.reopening = null;
     subscribed.unsubscribe?.();
@@ -719,11 +720,12 @@ export class SessionStore {
         return true;
       }
       open.model.discardLocalMessage(localId);
+      if (this.current() !== open) return false;
       this.sendError.set(describeError(err));
       // An agent that takes no prompts during work, refusing one while no
       // work is visible here, is most likely busy with something this tab
       // cannot see; Stop is the way to find out.
-      if (!caps?.queuedPrompts && this.current() === open) this.suspectedBusy.set(true);
+      if (!caps?.queuedPrompts) this.suspectedBusy.set(true);
       return false;
     }
   }

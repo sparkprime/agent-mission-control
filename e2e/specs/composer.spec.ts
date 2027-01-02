@@ -214,14 +214,19 @@ test.describe('composer and turns', () => {
     await settled(page, agent);
   });
 
-  test('a failed prompt surfaces inline', async ({ page, agent }) => {
+  test('a failed prompt surfaces inline only in its session', async ({ page, agent }) => {
     await seed(page, agent);
-    agent.faults.error('session/prompt', { code: -32001, message: 'oracle: model offline' });
+    agent.faults.error('session/prompt', { code: -32603, message: 'Internal error' });
     await page.goto('/');
     await openSeededSession(page, agent);
     const session = new SessionPage(page);
     await session.composer.send_('this will fail');
-    await expect(session.composer.sendErrorBadge).toContainText('model offline');
+    await expect(session.composer.sendErrorBadge).toHaveText('Internal error (code -32603)');
+
+    await session.newSessionLink.click();
+    await expect(session.crumb('Untitled')).toBeVisible();
+    await expect(session.composer.textarea).toBeEnabled();
+    await expect(session.composer.sendErrorBadge).toHaveCount(0);
     await settled(page, agent);
   });
 
