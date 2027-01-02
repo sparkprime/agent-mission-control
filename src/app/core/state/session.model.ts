@@ -390,30 +390,47 @@ export class SessionModel {
 
   /** Keep interrupted sends unless the replay shows the prompt in its expected place. */
   keepUnconfirmedPrompts(previous: SessionModel): void {
-    const previousKeys = previous.timeline();
-    const interrupted = previousKeys.filter((key) => {
+    const prompts = previous.timeline().filter((key) => key.startsWith('message:user:'));
+    const hasInterrupted = prompts.some((key) => {
       const message = previous.entity(key)?.();
       return message?.kind === 'message' && message.deliveryUnconfirmed;
     });
-    if (interrupted.length === 0) return;
+    if (!hasInterrupted) return;
 
     const replayedKeys = this.timeline();
     const replayedPrompts = replayedKeys.filter((key) => key.startsWith('message:user:'));
-    const prompts = previousKeys.filter((key) => key.startsWith('message:user:'));
+    const replayedPositions = new Map(replayedPrompts.map((key, index) => [key, index]));
+    const previousPrompts = new Set(prompts);
     const unresolved: string[] = [];
-    for (const key of interrupted) {
-      const position = prompts.indexOf(key);
-      const prior = position === 0 ? -1 : replayedPrompts.indexOf(prompts[position - 1]);
-      const replayed = this.entity(replayedPrompts[prior + 1])?.();
+    let nextPosition: number | undefined = 0;
+    for (const key of prompts) {
       const message = previous.entity(key)?.();
       if (message?.kind !== 'message') continue;
+
+      // A prompt already identified by the agent anchors the match. If it
+      // is missing from replay, wait for another anchor before matching by content.
+      if (!message.local) {
+        const position = replayedPositions.get(key);
+        nextPosition = position === undefined ? undefined : position + 1;
+        continue;
+      }
+
+      // A local copy (including a completed send with no echo) can account
+      // for the next replayed prompt. Consume it once so consecutive sends
+      // can match even without agent ids, and repeated text needs its own row.
+      const replayedKey = nextPosition === undefined ? undefined : replayedPrompts[nextPosition];
+      const replayed = replayedKey === undefined ? undefined : this.entity(replayedKey)?.();
       if (
-        (position === 0 || prior !== -1) &&
+        nextPosition !== undefined &&
+        replayedKey !== undefined &&
+        !previousPrompts.has(replayedKey) &&
         replayed?.kind === 'message' &&
         JSON.stringify(replayed.content) === JSON.stringify(message.content)
       ) {
+        nextPosition += 1;
         continue;
       }
+      if (!message.deliveryUnconfirmed) continue;
       this.entitySignals.set(key, signal<Entity>(message));
       this.timelineKeys.add(key);
       unresolved.push(key);

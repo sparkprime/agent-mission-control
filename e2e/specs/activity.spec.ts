@@ -1,7 +1,7 @@
 import { test, expect, settled } from '../fixtures';
 import { seed } from '../support/seed';
 import { Rail } from '../pages/rail';
-import { SessionPage } from '../pages/session';
+import { SessionPage, Transcript } from '../pages/session';
 import { openSeededSession } from '../pages/flows';
 
 /**
@@ -236,6 +236,89 @@ test.describe('session activity across views and reconnects', () => {
     await expect(session.composer.send).toBeVisible();
     await expect(session.activityPill).toHaveText('Activity unknown');
     await settled(page, agent);
+  });
+
+  test('v2: reconnect confirms consecutive saved prompts one at a time', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent, { connections: [{ profile: 'v2' }] });
+    agent.faults.hang('session/prompt');
+    await page.goto('/');
+    const { sessionId } = await openSeededSession(page, agent, { profile: 'v2' });
+    const session = new SessionPage(page);
+    const transcript = new Transcript(page);
+    const first = 'first saved prompt';
+    const repeated = 'second saved prompt';
+    await session.composer.send_(first);
+    await session.composer.send_(repeated);
+    await session.composer.send_(repeated);
+    await expect.poll(() => agent.log.count('session/prompt')).toBe(3);
+
+    // The agent saved two prompts but the browser received neither echo
+    // nor response. There is no history entry for the third send.
+    agent.faults.dropSockets('now');
+    for (const [index, text] of [first, repeated].entries()) {
+      agent.push(sessionId, {
+        sessionUpdate: 'user_message',
+        messageId: `saved-prompt-${index}`,
+        content: [{ type: 'text', text }],
+      });
+    }
+    agent.push(sessionId, {
+      sessionUpdate: 'agent_message',
+      messageId: 'saved-answer',
+      content: [{ type: 'text', text: 'response from the saved history' }],
+    });
+
+    await expect(transcript.agentMessage('response from the saved history')).toBeVisible();
+    await expect(transcript.userMessage(first)).toHaveCount(1);
+    await expect(transcript.userMessage(repeated)).toHaveCount(2);
+    await expect(page.getByText('Delivery unconfirmed')).toHaveCount(1);
+    await expect(transcript.userMessage(repeated).last()).toContainText('Delivery unconfirmed');
+    await settled(page, agent);
+    expect(agent.log.count('session/prompt')).toBe(3);
+  });
+
+  test('v1: reconnect confirms a saved prompt after a send the agent never echoed', async ({
+    page,
+    agent,
+  }) => {
+    await seed(page, agent, { connections: [{ profile: 'v1' }] });
+    agent.faults.respond('session/prompt', { stopReason: 'end_turn' }, { once: true });
+    agent.faults.hang('session/prompt');
+    await page.goto('/');
+    const { sessionId } = await openSeededSession(page, agent, { profile: 'v1' });
+    const session = new SessionPage(page);
+    const transcript = new Transcript(page);
+    const first = 'acknowledged without echo';
+    const second = 'saved without acknowledgement';
+    await session.composer.send_(first);
+    await expect(session.activityPill).toHaveText('Ended');
+    await session.composer.send_(second);
+    await expect(session.activityPill).toHaveText('Running');
+    await expect.poll(() => agent.log.count('session/prompt')).toBe(2);
+
+    agent.faults.dropSockets('now');
+    agent.push(sessionId, {
+      sessionUpdate: 'user_message_chunk',
+      content: { type: 'text', text: first },
+    });
+    agent.push(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'response to the first prompt' },
+    });
+    agent.push(sessionId, {
+      sessionUpdate: 'user_message_chunk',
+      content: { type: 'text', text: second },
+    });
+
+    await expect(transcript.agentMessage('response to the first prompt')).toBeVisible();
+    await expect(transcript.userMessage(first)).toHaveCount(1);
+    await expect(transcript.userMessage(second)).toHaveCount(1);
+    await expect(page.getByText('Delivery unconfirmed')).toHaveCount(0);
+    await settled(page, agent);
+    expect(agent.log.count('session/prompt')).toBe(2);
   });
 
   test('v1: a lost socket leaves the session honestly unknown until work shows again', async ({
